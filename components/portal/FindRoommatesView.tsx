@@ -41,6 +41,8 @@ const CLEANLINESS_FILTERS = [
 
 export function FindRoommatesView() {
   const {
+    isAuthenticated,
+    isLoadingStudents,
     profile,
     candidates,
     favouriteIds,
@@ -116,7 +118,7 @@ export function FindRoommatesView() {
   return (
     <PortalShell
       title="Find Roommates"
-      subtitle="Search and filter sample student profiles by lifestyle habits, save favourites, or form a roommate group."
+      subtitle="Search and filter registered university student profiles by lifestyle habits, save favourites, or form a roommate group."
       actions={
         <>
           <button
@@ -129,7 +131,7 @@ export function FindRoommatesView() {
           </button>
 
           <Link
-            href="/room-application"
+            href="/preferences"
             className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-purple-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-purple-800"
           >
             <span>Continue</span>
@@ -278,6 +280,31 @@ export function FindRoommatesView() {
               />
             ))}
           </div>
+        ) : candidates.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-purple-200 bg-white p-8 text-center">
+            <Users className="mx-auto h-8 w-8 text-purple-500" />
+            <p className="mt-2.5 font-display text-sm font-bold text-slate-900">
+              {isLoadingStudents
+                ? "Loading student profiles from Supabase..."
+                : !isAuthenticated
+                  ? "Sign in to browse registered roommates"
+                  : "No real student profiles found yet"}
+            </p>
+            <p className="mt-1 text-xs text-slate-600">
+              {!isAuthenticated
+                ? "Authenticated students can search and filter real student profiles synced with Supabase."
+                : "Other students will appear here once they create a Student account in Supabase."}
+            </p>
+            {!isAuthenticated && (
+              <Link
+                href="/login"
+                className="mt-3 inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-purple-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-purple-800"
+              >
+                <span>Sign In</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            )}
+          </div>
         ) : (
           <div className="rounded-xl border border-purple-200/75 bg-white p-6 text-center">
             <p className="font-display text-sm font-bold text-slate-900">
@@ -302,7 +329,7 @@ export function FindRoommatesView() {
         <div className="flex flex-col justify-between gap-2.5 rounded-xl border border-purple-200/80 bg-white p-3.5 shadow-xs sm:flex-row sm:items-center sm:px-4">
           <p className="text-xs text-slate-600">
             Shortlist favourites, optionally create a roommate group, and
-            continue to your Room Application.
+            continue to your Roommate Preferences.
           </p>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <button
@@ -314,7 +341,7 @@ export function FindRoommatesView() {
               <span>Create Roommate Group</span>
             </button>
             <Link
-              href="/room-application"
+              href="/preferences"
               className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg bg-purple-700 px-4 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-purple-800 sm:w-auto"
             >
               <span>Continue</span>
@@ -361,10 +388,10 @@ export function FindRoommatesView() {
                   id="create-group-title"
                   className="font-display text-base font-bold text-slate-950"
                 >
-                  Create Roommate Group (Preview)
+                  Create Roommate Group
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Select sample candidates to bundle into a roommate group.
+                  Select registered students to bundle into a roommate group.
                 </p>
               </div>
               <button

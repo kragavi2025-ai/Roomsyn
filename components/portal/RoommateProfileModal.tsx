@@ -74,7 +74,7 @@ export function RoommateProfileModal({
           {/* Compatibility Bar */}
           <div className="rounded-xl border border-purple-200/80 bg-purple-50/50 p-4">
             <div className="flex items-center justify-between text-xs font-semibold text-purple-950">
-              <span>Sample Compatibility Score</span>
+              <span>Compatibility Score</span>
               <span className="text-sm font-bold text-purple-800">
                 {candidate.compatibilityScore}%
               </span>
@@ -89,7 +89,7 @@ export function RoommateProfileModal({
 
           <div>
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              About Student (Sample Profile)
+              About Student
             </h3>
             <p className="mt-1.5 text-sm leading-relaxed text-slate-700">
               {candidate.bio}

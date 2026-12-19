@@ -33,7 +33,7 @@ export function MatchesView() {
   return (
     <PortalShell
       title="My Matches"
-      subtitle="Review your saved favourite roommates and any active roommate group preview."
+      subtitle="Review your saved favourite roommates and any active roommate group."
       actions={
         <Link
           href="/find-roommates"

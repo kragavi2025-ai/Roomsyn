@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   ArrowLeftRight,
@@ -88,10 +89,20 @@ function escapeCsvCell(value: string | number): string {
 }
 
 export function StaffView() {
-  const { allStudentsForAllocation, runRoomAllocation, role, userId } =
-    usePortal();
+  const router = useRouter();
+  const {
+    allStudentsForAllocation,
+    runRoomAllocation,
+    userId,
+    isLoadingStudents,
+    studentsLoadError,
+    refreshRealStudents,
+  } = usePortal();
 
-  const isWarden = role === "warden";
+  const [authGate, setAuthGate] = useState<
+    "loading" | "authorized" | "unauthenticated" | "denied"
+  >("loading");
+  const isWarden = authGate === "authorized";
 
   const [hallFilter, setHallFilter] = useState<string>("All Halls");
   const [allocatedRooms, setAllocatedRooms] = useState<AllocatedRoom[] | null>(
@@ -115,6 +126,80 @@ export function StaffView() {
     member: AllocationStudent;
   } | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [issuedDate, setIssuedDate] = useState<string>("");
+
+  useEffect(() => {
+    let active = true;
+
+    const verifyWardenAccess = async () => {
+      try {
+        const supabase = createClient();
+        if (!supabase) {
+          if (!active) return;
+          setAuthGate("unauthenticated");
+          router.replace("/login");
+          return;
+        }
+
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
+
+        if (!active) return;
+
+        if (userError || !user) {
+          setAuthGate("unauthenticated");
+          router.replace("/login");
+          return;
+        }
+
+        const { data: profileRow, error: profileError } = await supabase
+          .from("student_profiles")
+          .select("role")
+          .eq("id", user.id)
+          .maybeSingle<{ role?: string | null }>();
+
+        if (!active) return;
+
+        if (profileError || !profileRow || profileRow.role !== "warden") {
+          setAuthGate("denied");
+          router.replace("/");
+          return;
+        }
+
+        setAuthGate("authorized");
+        void refreshRealStudents();
+      } catch {
+        if (!active) return;
+        setAuthGate("denied");
+        router.replace("/");
+      }
+    };
+
+    void verifyWardenAccess();
+    return () => {
+      active = false;
+    };
+  }, [refreshRealStudents, router]);
+
+  useEffect(() => {
+    const updateIssuedDate = () => {
+      setIssuedDate(
+        new Date().toLocaleDateString("en-US", {
+          year: "numeric",
+          month: "short",
+          day: "numeric",
+        })
+      );
+    };
+    const frameId = window.requestAnimationFrame(updateIssuedDate);
+    window.addEventListener("beforeprint", updateIssuedDate);
+    return () => {
+      window.cancelAnimationFrame(frameId);
+      window.removeEventListener("beforeprint", updateIssuedDate);
+    };
+  }, []);
 
   useEffect(() => {
     if (!selectedStudent) return;
@@ -141,6 +226,18 @@ export function StaffView() {
   const handleGenerateRooms = () => {
     setIsGenerating(true);
     setSwapSource(null);
+
+    if (eligibleCount === 0) {
+      setAllocatedRooms([]);
+      setSyncToast({
+        type: "error",
+        message:
+          "No real student profiles found yet in Supabase public.student_profiles (role = 'student').",
+      });
+      setTimeout(() => setIsGenerating(false), 180);
+      return;
+    }
+
     const rooms = runRoomAllocation(hallFilter);
     setAllocatedRooms(rooms);
     const quadCount = rooms.filter(
@@ -149,10 +246,13 @@ export function StaffView() {
     const waitCount = rooms.length - quadCount;
     const studentCount = rooms.reduce((sum, r) => sum + r.members.length, 0);
     setSyncToast({
-      type: "info",
-      message: `Generated ${quadCount} Quad Sharing room(s)${
-        waitCount > 0 ? ` and ${waitCount} Waiting Pool group(s)` : ""
-      } across ${studentCount} eligible student(s) (${hallFilter}).`,
+      type: quadCount === 0 ? "info" : "success",
+      message:
+        quadCount === 0
+          ? `Need at least 4 student profiles to form a full Quad room. Placed ${studentCount} real student(s) into ${waitCount} Waiting Pool (Partial) group.`
+          : `Generated ${quadCount} Quad Sharing room(s)${
+              waitCount > 0 ? ` and ${waitCount} Waiting Pool group(s)` : ""
+            } across ${studentCount} real student(s) (${hallFilter}).`,
     });
     setTimeout(() => setIsGenerating(false), 180);
   };
@@ -224,7 +324,8 @@ export function StaffView() {
     if (roomsToPublish.length === 0) {
       setSyncToast({
         type: "error",
-        message: "No eligible students found in the selected hall filter.",
+        message:
+          "No real student profiles found yet — rooms must contain real Supabase students before publishing.",
       });
       setIsSyncing(false);
       return;
@@ -396,6 +497,13 @@ export function StaffView() {
   };
 
   const handlePrintNoticeBoard = () => {
+    setIssuedDate(
+      new Date().toLocaleDateString("en-US", {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+      })
+    );
     if (!allocatedRooms || allocatedRooms.length === 0) {
       const rooms = runRoomAllocation(hallFilter);
       setAllocatedRooms(rooms);
@@ -474,6 +582,52 @@ export function StaffView() {
 
     return true;
   });
+
+  if (authGate === "loading" || authGate === "unauthenticated") {
+    return (
+      <PortalShell
+        title="Warden Console"
+        subtitle="Verifying Hostel Warden authorization..."
+      >
+        <div className="flex items-center justify-center rounded-xl border border-purple-200/80 bg-white p-10 text-sm font-medium text-purple-900 shadow-xs">
+          <Loader2 className="mr-2.5 h-4 w-4 animate-spin text-purple-700" />
+          <span>
+            {authGate === "unauthenticated"
+              ? "Redirecting to Sign-In..."
+              : "Verifying Warden authorization..."}
+          </span>
+        </div>
+      </PortalShell>
+    );
+  }
+
+  if (authGate === "denied") {
+    return (
+      <PortalShell
+        title="Access Denied"
+        subtitle="Restricted Hostel Warden Console"
+      >
+        <div className="mx-auto max-w-lg rounded-2xl border border-red-200 bg-white p-8 text-center shadow-xs">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-red-100 text-red-700">
+            <Lock className="h-6 w-6" />
+          </div>
+          <h2 className="mt-4 font-display text-lg font-bold text-slate-950">
+            Access Denied: Warden Only
+          </h2>
+          <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+            This route is restricted to verified Hostel Wardens. Student
+            accounts cannot access room allocation controls.
+          </p>
+          <Link
+            href="/"
+            className="mt-5 inline-flex cursor-pointer items-center justify-center rounded-xl bg-purple-700 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-purple-800"
+          >
+            Back to Student Dashboard
+          </Link>
+        </div>
+      </PortalShell>
+    );
+  }
 
   return (
     <PortalShell
@@ -577,6 +731,20 @@ export function StaffView() {
                 </span>
               </button>
 
+                <button
+                type="button"
+                disabled={isLoadingStudents}
+                onClick={() => void refreshRealStudents()}
+                className="relative z-10 inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-purple-200 bg-white px-3 py-1.5 text-xs font-semibold text-purple-900 transition-colors hover:bg-purple-50 disabled:opacity-60"
+              >
+                <RotateCcw
+                  className={`h-3.5 w-3.5 text-purple-700 ${
+                    isLoadingStudents ? "animate-spin" : ""
+                  }`}
+                />
+                <span>Refresh Students</span>
+              </button>
+
               <button
                 type="button"
                 onClick={handleDownloadCsv}
@@ -606,11 +774,7 @@ export function StaffView() {
               <span>
                 Issued Date:{" "}
                 <strong className="font-semibold">
-                  {new Date().toLocaleDateString("en-US", {
-                    year: "numeric",
-                    month: "short",
-                    day: "numeric",
-                  })}
+                  {issuedDate || "Today"}
                 </strong>
               </span>
               <span>
@@ -628,35 +792,57 @@ export function StaffView() {
             </div>
           </div>
 
-          {/* Warden role advisory banner when logged out or signed in as Student */}
-          {!isWarden && (
+          {/* Real Supabase Student Count / Empty-State Notice */}
+          {studentsLoadError ? (
             <div
-              role="note"
-              className="mt-3.5 flex flex-col justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 sm:flex-row sm:items-center print:hidden"
+              role="alert"
+              className="mt-3.5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-950 print:hidden"
             >
-              <div className="flex items-start gap-2.5">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-800">
-                  <Lock className="h-4 w-4" />
-                </div>
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+              <p>
+                Failed to fetch real students from Supabase{" "}
+                <code>public.student_profiles</code>: {studentsLoadError}
+              </p>
+            </div>
+          ) : !isLoadingStudents && eligibleCount === 0 ? (
+            <div
+              role="status"
+              className="mt-3.5 flex items-start gap-2.5 rounded-xl border border-purple-200 bg-[#faf8ff] p-3 text-xs text-slate-800 print:hidden"
+            >
+              <Users className="mt-0.5 h-4 w-4 shrink-0 text-purple-700" />
+              <div>
+                <p className="font-bold text-slate-950">
+                  No real student profiles found yet
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-600">
+                  Register student accounts in Supabase{" "}
+                  <code>public.student_profiles</code> (with{" "}
+                  <code>role = &apos;student&apos;</code>) to run Quad room
+                  allocation.
+                </p>
+              </div>
+            </div>
+          ) : (
+            !isLoadingStudents &&
+            eligibleCount > 0 &&
+            eligibleCount < 4 && (
+              <div
+                role="status"
+                className="mt-3.5 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/75 p-3 text-xs text-amber-950 print:hidden"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
                 <div>
-                  <p className="text-xs font-bold text-amber-950">
-                    Previewing Warden Console (Not Signed In as Warden)
+                  <p className="font-bold">
+                    Need at least 4 student profiles to form a full Quad room
                   </p>
-                  <p className="mt-0.5 text-[11px] leading-snug text-amber-900">
-                    You can test 4-member room clustering below. Sign in with a
-                    Hostel Warden account to persist published allocations to
-                    Supabase.
+                  <p className="mt-0.5 text-[11px] text-amber-900">
+                    Found {eligibleCount} real student profile(s) in{" "}
+                    {hallFilter}. Generating now will place them into a Waiting
+                    Pool (Partial) group until 4 students are available.
                   </p>
                 </div>
               </div>
-              <Link
-                href="/login"
-                className="relative z-10 inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-purple-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-purple-800"
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                <span>Sign in as Hostel Warden</span>
-              </Link>
-            </div>
+            )
           )}
 
           {/* Live Status / Sync Alert Banner */}
@@ -682,18 +868,37 @@ export function StaffView() {
             </div>
           )}
 
-          {allocatedRooms === null ? (
-            <div className="mt-3.5 rounded-xl border border-dashed border-purple-200 bg-[#faf8ff] p-4 text-center">
+          {allocatedRooms === null || allocatedRooms.length === 0 ? (
+            <div className="mt-3.5 rounded-xl border border-dashed border-purple-200 bg-[#faf8ff] p-5 text-center">
               <DoorOpen className="mx-auto h-7 w-7 text-purple-600" />
               <p className="mt-2 font-display text-xs font-bold text-slate-950 sm:text-sm">
-                Ready to Generate 4-Member Quad Room Assignments
+                {eligibleCount === 0
+                  ? "No real student profiles found yet"
+                  : eligibleCount < 4
+                    ? "Need at least 4 student profiles to form a full Quad room"
+                    : "Ready to Generate 4-Member Quad Room Assignments"}
               </p>
               <p className="mt-0.5 text-xs text-slate-600">
-                Select a hostel block and click{" "}
-                <span className="font-semibold text-purple-900">
-                  Generate 4-Member Rooms
-                </span>{" "}
-                to cluster {eligibleCount} students into Quad Sharing rooms.
+                {eligibleCount === 0 ? (
+                  <>
+                    Once students register in Supabase{" "}
+                    <code>public.student_profiles</code> (role =
+                    &apos;student&apos;), click{" "}
+                    <span className="font-semibold text-purple-900">
+                      Refresh Students
+                    </span>{" "}
+                    and generate rooms.
+                  </>
+                ) : (
+                  <>
+                    Select a hostel block and click{" "}
+                    <span className="font-semibold text-purple-900">
+                      Generate 4-Member Rooms
+                    </span>{" "}
+                    to cluster {eligibleCount} real student(s) into Quad Sharing
+                    rooms.
+                  </>
+                )}
               </p>
             </div>
           ) : (
@@ -1414,7 +1619,7 @@ export function StaffView() {
               Campus Housing Staff Directory
             </h2>
             <p className="text-xs text-slate-500">
-              Sample university housing office contacts and hall coordinators.
+              University housing office contacts and hall coordinators.
             </p>
           </div>
 
@@ -1455,7 +1660,7 @@ export function StaffView() {
 
                 <div className="mt-3 flex items-center gap-1.5 rounded-lg bg-[#faf8ff] px-2.5 py-1.5 text-[11px] font-medium text-slate-500">
                   <ShieldCheck className="h-3.5 w-3.5 text-purple-700" />
-                  <span>Sample staff directory entry</span>
+                  <span>University housing contact</span>
                 </div>
               </article>
             ))}

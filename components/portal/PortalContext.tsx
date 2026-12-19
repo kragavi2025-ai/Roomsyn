@@ -8,6 +8,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -63,7 +64,8 @@ export interface RoommateCandidate {
   isRealStudent?: boolean;
 }
 
-interface CandidateSeed extends Omit<RoommateCandidate, "compatibilityScore" | "tags"> {
+interface CandidateSeed
+  extends Omit<RoommateCandidate, "compatibilityScore" | "tags"> {
   studentId: string;
   email?: string;
   roomType: string;
@@ -121,6 +123,7 @@ interface SupabaseProfileRow {
   room_type: string | null;
   bio: string | null;
   role?: string | null;
+  profile_submitted?: boolean | null;
 }
 
 interface SupabasePreferenceRow {
@@ -140,18 +143,34 @@ interface PortalContextValue {
   userId: string | null;
   role: PortalRole;
   isAuthenticated: boolean;
+  isAuthResolved: boolean;
   isSaving: boolean;
+  isLoadingStudents: boolean;
+  studentsLoadError: string | null;
   lastSyncMessage: string | null;
   signOut: () => Promise<void>;
+  refreshRealStudents: () => Promise<void>;
   profile: StudentProfile;
+  profileSubmitted: boolean;
   updateProfile: (patch: Partial<StudentProfile>) => void;
+  saveProfileChanges: (
+    draftPatch?: Partial<StudentProfile>
+  ) => Promise<{ ok: boolean; error?: string }>;
+  submitProfile: (
+    draftPatch?: Partial<StudentProfile>
+  ) => Promise<{ ok: boolean; error?: string }>;
+  unlockProfileForEdit: () => Promise<void>;
   preferences: LifestylePreferences;
   updatePreferences: (patch: Partial<LifestylePreferences>) => void;
   questionnaire: PreferenceQuestionnaireState;
   questionnaireStatus: "editing" | "draft" | "submitted";
   updateQuestionnaire: (next: PreferenceQuestionnaireState) => void;
-  saveQuestionnaireDraft: (next: PreferenceQuestionnaireState) => Promise<void>;
-  submitQuestionnaire: (next: PreferenceQuestionnaireState) => Promise<void>;
+  saveQuestionnaireDraft: (
+    next: PreferenceQuestionnaireState
+  ) => Promise<{ ok: boolean; message: string }>;
+  submitQuestionnaire: (
+    next: PreferenceQuestionnaireState
+  ) => Promise<{ ok: boolean; message: string }>;
   resetQuestionnaire: () => void;
   candidates: RoommateCandidate[];
   allStudentsForAllocation: AllocationStudent[];
@@ -184,732 +203,25 @@ interface PortalContextValue {
   submitApplicationPreview: () => void;
 }
 
-const INITIAL_PROFILE: StudentProfile = {
-  name: "Ananya Nair",
-  initials: "AN",
-  studentId: "RS-2026-0418",
-  email: "ananya.nair@university.edu",
-  academicYear: "2nd Year (Sophomore)",
-  department: "B.Tech Computer Science",
-  preferredHall: "Lavender Crest Hall (Block B)",
-  roomType: "Twin Sharing · AC",
-  bio: "CS sophomore looking for a calm, considerate roommate with aligned weekday sleep and study routines.",
+const EMPTY_PROFILE: StudentProfile = {
+  name: "",
+  initials: "",
+  studentId: "",
+  email: "",
+  academicYear: "",
+  department: "",
+  preferredHall: "",
+  roomType: "",
+  bio: "",
 };
 
-const INITIAL_PREFERENCES: LifestylePreferences = {
-  sleepSchedule: "Early Riser",
-  socialPreference: "Moderately Social",
-  studyHabits: "Silent Room Study",
-  cleanliness: "Very Neat",
-  quietHours: "10:30 PM – 7:00 AM",
+const EMPTY_PREFERENCES: LifestylePreferences = {
+  sleepSchedule: "",
+  socialPreference: "",
+  studyHabits: "",
+  cleanliness: "",
+  quietHours: "",
 };
-
-const SAMPLE_CANDIDATE_SEEDS: CandidateSeed[] = [
-  {
-    id: "cand-1",
-    studentId: "RS-2026-0501",
-    name: "Meera Deshmukh",
-    initials: "MD",
-    academicYear: "2nd Year",
-    department: "B.Tech Information Tech",
-    preferredHall: "Lavender Crest Hall (Block B)",
-    roomType: "Double",
-    sleepSchedule: "Early Riser",
-    socialPreference: "Moderately Social",
-    studyHabits: "Silent Room Study",
-    cleanliness: "Very Neat",
-    bio: "Morning runner who keeps shared desks organized. Prefers quiet study after 8 PM and friendly weekend chats.",
-    mlData: {
-      daily_lifestyle: {
-        wakeUpTime: "06:30",
-        sleepingTime: "22:30",
-        chronotype: "Early bird",
-        dailyRoutine: "Balanced routine",
-        morningAlarmUsage: "Single gentle alarm",
-      },
-      study_habits: {
-        preferredStudyTime: "Evening",
-        studyEnvironment: "Complete silence",
-        studyLocation: "Both",
-        headphoneUsage: "Always uses headphones",
-        studyCollaboration: "Study alone",
-      },
-      room_environment: {
-        roomVibe: "Quiet room",
-        cleanlinessHabits: "Very Neat",
-        roomOrganization: "Tidy shared areas",
-        sleepingLight: "Lights off",
-        coolingPreference: "AC preferred",
-        sharingCommonItems: "Ask before borrowing",
-      },
-      social_preferences: {
-        personalityPreference: "No preference",
-        socialInteraction: "Moderately Social",
-        personalSpace: "Moderate boundaries",
-        visitorComfort: "Occasional daytime visitors (within hostel rules)",
-        conflictResolution: "Direct & calm conversation",
-      },
-    },
-  },
-  {
-    id: "cand-2",
-    studentId: "RS-2026-0502",
-    name: "Riya Kulkarni",
-    initials: "RK",
-    academicYear: "2nd Year",
-    department: "B.Sc Data Science",
-    preferredHall: "Lavender Crest Hall (Block B)",
-    roomType: "Double",
-    sleepSchedule: "Balanced",
-    socialPreference: "Quiet & Independent",
-    studyHabits: "Headphones / Desk",
-    cleanliness: "Very Neat",
-    bio: "Enjoys a peaceful room environment, always uses headphones for music or lectures, and values mutual boundaries.",
-    mlData: {
-      daily_lifestyle: {
-        wakeUpTime: "07:15",
-        sleepingTime: "23:15",
-        chronotype: "Flexible",
-        dailyRoutine: "Strictly structured",
-        morningAlarmUsage: "Vibration / silent alarm",
-      },
-      study_habits: {
-        preferredStudyTime: "Evening",
-        studyEnvironment: "Low noise",
-        studyLocation: "Room",
-        headphoneUsage: "Always uses headphones",
-        studyCollaboration: "Study alone",
-      },
-      room_environment: {
-        roomVibe: "Quiet room",
-        cleanlinessHabits: "Very Neat",
-        roomOrganization: "Everything in its place",
-        sleepingLight: "Lights off",
-        coolingPreference: "AC preferred",
-        sharingCommonItems: "Prefer keeping items separate",
-      },
-      social_preferences: {
-        personalityPreference: "Introvert",
-        socialInteraction: "Quiet & Independent",
-        personalSpace: "High personal space",
-        visitorComfort: "Prefer no room visitors",
-        conflictResolution: "Written / polite check-in",
-      },
-    },
-  },
-  {
-    id: "cand-3",
-    studentId: "RS-2026-0503",
-    name: "Kavya Subramanian",
-    initials: "KS",
-    academicYear: "1st Year",
-    department: "B.Des Product Design",
-    preferredHall: "Violet Courtyard (Block A)",
-    roomType: "Double",
-    sleepSchedule: "Early Riser",
-    socialPreference: "Moderately Social",
-    studyHabits: "Library Focused",
-    cleanliness: "Organized",
-    bio: "Spends most evenings in the design studio or central library. Keeps the room clean and sleeps before 11:30 PM.",
-    mlData: {
-      daily_lifestyle: {
-        wakeUpTime: "06:50",
-        sleepingTime: "23:00",
-        chronotype: "Early bird",
-        dailyRoutine: "Balanced routine",
-        morningAlarmUsage: "Single gentle alarm",
-      },
-      study_habits: {
-        preferredStudyTime: "Afternoon",
-        studyEnvironment: "Complete silence",
-        studyLocation: "Library",
-        headphoneUsage: "Usually uses headphones",
-        studyCollaboration: "Mix of both",
-      },
-      room_environment: {
-        roomVibe: "Balanced",
-        cleanlinessHabits: "Organized",
-        roomOrganization: "Tidy shared areas",
-        sleepingLight: "Lights off",
-        coolingPreference: "Moderate / both",
-        sharingCommonItems: "Ask before borrowing",
-      },
-      social_preferences: {
-        personalityPreference: "Ambivert",
-        socialInteraction: "Moderately Social",
-        personalSpace: "Moderate boundaries",
-        visitorComfort: "Occasional daytime visitors (within hostel rules)",
-        conflictResolution: "Direct & calm conversation",
-      },
-    },
-  },
-  {
-    id: "cand-4",
-    studentId: "RS-2026-0504",
-    name: "Diya Chatterjee",
-    initials: "DC",
-    academicYear: "3rd Year",
-    department: "B.A. Economics",
-    preferredHall: "Lavender Crest Hall (Block B)",
-    roomType: "Triple",
-    sleepSchedule: "Balanced",
-    socialPreference: "Social & Outgoing",
-    studyHabits: "Library Focused",
-    cleanliness: "Organized",
-    bio: "Active in campus debate club, studies mostly at the library, and likes an inviting, tidy room.",
-    mlData: {
-      daily_lifestyle: {
-        wakeUpTime: "07:45",
-        sleepingTime: "23:45",
-        chronotype: "Flexible",
-        dailyRoutine: "Balanced routine",
-        morningAlarmUsage: "Multiple snoozes",
-      },
-      study_habits: {
-        preferredStudyTime: "Afternoon",
-        studyEnvironment: "Low noise",
-        studyLocation: "Library",
-        headphoneUsage: "Usually uses headphones",
-        studyCollaboration: "Study with others",
-      },
-      room_environment: {
-        roomVibe: "Lively room",
-        cleanlinessHabits: "Organized",
-        roomOrganization: "Tidy shared areas",
-        sleepingLight: "Dim light",
-        coolingPreference: "AC preferred",
-        sharingCommonItems: "Happy to share essentials",
-      },
-      social_preferences: {
-        personalityPreference: "Extrovert",
-        socialInteraction: "Social & Outgoing",
-        personalSpace: "Open & communal",
-        visitorComfort: "Visitors welcome (within hostel rules)",
-        conflictResolution: "Direct & calm conversation",
-      },
-    },
-  },
-  {
-    id: "cand-5",
-    studentId: "RS-2026-0505",
-    name: "Sana Mirza",
-    initials: "SM",
-    academicYear: "2nd Year",
-    department: "B.Tech Electronics",
-    preferredHall: "Orchid North Wing (Block C)",
-    roomType: "Double",
-    sleepSchedule: "Night Owl",
-    socialPreference: "Quiet & Independent",
-    studyHabits: "Headphones / Desk",
-    cleanliness: "Very Neat",
-    bio: "Late-night coder who works quietly with a dim desk lamp and headphones. Very particular about room cleanliness.",
-    mlData: {
-      daily_lifestyle: {
-        wakeUpTime: "09:15",
-        sleepingTime: "01:30",
-        chronotype: "Night owl",
-        dailyRoutine: "Flexible / spontaneous",
-        morningAlarmUsage: "Multiple snoozes",
-      },
-      study_habits: {
-        preferredStudyTime: "Late Night",
-        studyEnvironment: "Low noise",
-        studyLocation: "Room",
-        headphoneUsage: "Always uses headphones",
-        studyCollaboration: "Study alone",
-      },
-      room_environment: {
-        roomVibe: "Quiet room",
-        cleanlinessHabits: "Very Neat",
-        roomOrganization: "Everything in its place",
-        sleepingLight: "Dim light",
-        coolingPreference: "AC preferred",
-        sharingCommonItems: "Prefer keeping items separate",
-      },
-      social_preferences: {
-        personalityPreference: "Introvert",
-        socialInteraction: "Quiet & Independent",
-        personalSpace: "High personal space",
-        visitorComfort: "Prefer no room visitors",
-        conflictResolution: "Written / polite check-in",
-      },
-    },
-  },
-  {
-    id: "cand-6",
-    studentId: "RS-2026-0506",
-    name: "Tanvi Joshi",
-    initials: "TJ",
-    academicYear: "1st Year",
-    department: "B.Sc Biotechnology",
-    preferredHall: "Violet Courtyard (Block A)",
-    roomType: "Double",
-    sleepSchedule: "Early Riser",
-    socialPreference: "Social & Outgoing",
-    studyHabits: "Silent Room Study",
-    cleanliness: "Relaxed",
-    bio: "Early morning lab classes, friendly personality, and easygoing about day-to-day shared living.",
-    mlData: {
-      daily_lifestyle: {
-        wakeUpTime: "06:15",
-        sleepingTime: "22:30",
-        chronotype: "Early bird",
-        dailyRoutine: "Flexible / spontaneous",
-        morningAlarmUsage: "Single gentle alarm",
-      },
-      study_habits: {
-        preferredStudyTime: "Morning",
-        studyEnvironment: "Music allowed",
-        studyLocation: "Both",
-        headphoneUsage: "Prefers speakers when alone",
-        studyCollaboration: "Mix of both",
-      },
-      room_environment: {
-        roomVibe: "Lively room",
-        cleanlinessHabits: "Relaxed",
-        roomOrganization: "Minimalist / casual",
-        sleepingLight: "No preference",
-        coolingPreference: "Ceiling fan preferred",
-        sharingCommonItems: "Happy to share essentials",
-      },
-      social_preferences: {
-        personalityPreference: "Extrovert",
-        socialInteraction: "Social & Outgoing",
-        personalSpace: "Open & communal",
-        visitorComfort: "Visitors welcome (within hostel rules)",
-        conflictResolution: "Mediated with residence advisor if needed",
-      },
-    },
-  },
-];
-
-// Additional realistic cohort students for multi-hall Warden room allocation
-const ALLOCATION_EXTRA_COHORT: AllocationStudent[] = [
-  {
-    id: "cohort-7",
-    studentId: "RS-2026-0607",
-    name: "Neha Krishnan",
-    department: "B.Tech Mechanical",
-    preferredHall: "Lavender Crest Hall (Block B)",
-    roomType: "Double",
-    mlData: {
-      daily_lifestyle: {
-        wakeUpTime: "06:40",
-        sleepingTime: "22:45",
-        chronotype: "Early bird",
-        dailyRoutine: "Strictly structured",
-        morningAlarmUsage: "Single gentle alarm",
-      },
-      study_habits: {
-        preferredStudyTime: "Evening",
-        studyEnvironment: "Complete silence",
-        studyLocation: "Room",
-        headphoneUsage: "Always uses headphones",
-        studyCollaboration: "Study alone",
-      },
-      room_environment: {
-        roomVibe: "Quiet room",
-        cleanlinessHabits: "Very Neat",
-        roomOrganization: "Everything in its place",
-        sleepingLight: "Lights off",
-        coolingPreference: "AC preferred",
-        sharingCommonItems: "Ask before borrowing",
-      },
-      social_preferences: {
-        personalityPreference: "Introvert",
-        socialInteraction: "Moderately Social",
-        personalSpace: "Moderate boundaries",
-        visitorComfort: "Prefer no room visitors",
-        conflictResolution: "Direct & calm conversation",
-      },
-    },
-  },
-  {
-    id: "cohort-8",
-    studentId: "RS-2026-0608",
-    name: "Ishita Bansal",
-    department: "B.Tech Civil",
-    preferredHall: "Lavender Crest Hall (Block B)",
-    roomType: "Triple",
-    mlData: {
-      daily_lifestyle: {
-        wakeUpTime: "07:30",
-        sleepingTime: "23:30",
-        chronotype: "Flexible",
-        dailyRoutine: "Balanced routine",
-        morningAlarmUsage: "Single gentle alarm",
-      },
-      study_habits: {
-        preferredStudyTime: "Afternoon",
-        studyEnvironment: "Low noise",
-        studyLocation: "Library",
-        headphoneUsage: "Usually uses headphones",
-        studyCollaboration: "Study with others",
-      },
-      room_environment: {
-        roomVibe: "Balanced",
-        cleanlinessHabits: "Organized",
-        roomOrganization: "Tidy shared areas",
-        sleepingLight: "Dim light",
-        coolingPreference: "AC preferred",
-        sharingCommonItems: "Happy to share essentials",
-      },
-      social_preferences: {
-        personalityPreference: "Ambivert",
-        socialInteraction: "Social & Outgoing",
-        personalSpace: "Open & communal",
-        visitorComfort: "Visitors welcome (within hostel rules)",
-        conflictResolution: "Direct & calm conversation",
-      },
-    },
-  },
-  {
-    id: "cohort-9",
-    studentId: "RS-2026-0609",
-    name: "Pooja Verma",
-    department: "B.Sc Physics",
-    preferredHall: "Lavender Crest Hall (Block B)",
-    roomType: "Triple",
-    mlData: {
-      daily_lifestyle: {
-        wakeUpTime: "07:15",
-        sleepingTime: "23:15",
-        chronotype: "Flexible",
-        dailyRoutine: "Balanced routine",
-        morningAlarmUsage: "Single gentle alarm",
-      },
-      study_habits: {
-        preferredStudyTime: "Evening",
-        studyEnvironment: "Low noise",
-        studyLocation: "Both",
-        headphoneUsage: "Usually uses headphones",
-        studyCollaboration: "Mix of both",
-      },
-      room_environment: {
-        roomVibe: "Balanced",
-        cleanlinessHabits: "Organized",
-        roomOrganization: "Tidy shared areas",
-        sleepingLight: "Lights off",
-        coolingPreference: "AC preferred",
-        sharingCommonItems: "Ask before borrowing",
-      },
-      social_preferences: {
-        personalityPreference: "Ambivert",
-        socialInteraction: "Moderately Social",
-        personalSpace: "Moderate boundaries",
-        visitorComfort: "Occasional daytime visitors (within hostel rules)",
-        conflictResolution: "Direct & calm conversation",
-      },
-    },
-  },
-  {
-    id: "cohort-10",
-    studentId: "RS-2026-0610",
-    name: "Aisha Siddiqui",
-    department: "B.Arch Architecture",
-    preferredHall: "Orchid North Wing (Block C)",
-    roomType: "Double",
-    mlData: {
-      daily_lifestyle: {
-        wakeUpTime: "09:00",
-        sleepingTime: "01:15",
-        chronotype: "Night owl",
-        dailyRoutine: "Flexible / spontaneous",
-        morningAlarmUsage: "Vibration / silent alarm",
-      },
-      study_habits: {
-        preferredStudyTime: "Late Night",
-        studyEnvironment: "Low noise",
-        studyLocation: "Room",
-        headphoneUsage: "Always uses headphones",
-        studyCollaboration: "Study alone",
-      },
-      room_environment: {
-        roomVibe: "Quiet room",
-        cleanlinessHabits: "Very Neat",
-        roomOrganization: "Tidy shared areas",
-        sleepingLight: "Dim light",
-        coolingPreference: "AC preferred",
-        sharingCommonItems: "Prefer keeping items separate",
-      },
-      social_preferences: {
-        personalityPreference: "Introvert",
-        socialInteraction: "Quiet & Independent",
-        personalSpace: "High personal space",
-        visitorComfort: "Prefer no room visitors",
-        conflictResolution: "Written / polite check-in",
-      },
-    },
-  },
-  {
-    id: "cohort-11",
-    studentId: "RS-2026-0611",
-    name: "Shruti Menon",
-    department: "B.Sc Mathematics",
-    preferredHall: "Violet Courtyard (Block A)",
-    roomType: "Single",
-    mlData: {
-      daily_lifestyle: {
-        wakeUpTime: "06:00",
-        sleepingTime: "22:00",
-        chronotype: "Early bird",
-        dailyRoutine: "Strictly structured",
-        morningAlarmUsage: "No alarm needed",
-      },
-      study_habits: {
-        preferredStudyTime: "Morning",
-        studyEnvironment: "Complete silence",
-        studyLocation: "Room",
-        headphoneUsage: "Always uses headphones",
-        studyCollaboration: "Study alone",
-      },
-      room_environment: {
-        roomVibe: "Quiet room",
-        cleanlinessHabits: "Very Neat",
-        roomOrganization: "Everything in its place",
-        sleepingLight: "Lights off",
-        coolingPreference: "Ceiling fan preferred",
-        sharingCommonItems: "Prefer keeping items separate",
-      },
-      social_preferences: {
-        personalityPreference: "Introvert",
-        socialInteraction: "Quiet & Independent",
-        personalSpace: "High personal space",
-        visitorComfort: "Prefer no room visitors",
-        conflictResolution: "Written / polite check-in",
-      },
-    },
-  },
-  {
-    id: "cohort-12",
-    studentId: "RS-2026-0612",
-    name: "Zoya Khan",
-    department: "B.A. Psychology",
-    preferredHall: "Orchid North Wing (Block C)",
-    roomType: "Single",
-    acPreference: "AC",
-    mlData: {
-      daily_lifestyle: {
-        wakeUpTime: "08:30",
-        sleepingTime: "00:30",
-        chronotype: "Night owl",
-        dailyRoutine: "Balanced routine",
-        morningAlarmUsage: "Single gentle alarm",
-      },
-      study_habits: {
-        preferredStudyTime: "Late Night",
-        studyEnvironment: "Music allowed",
-        studyLocation: "Room",
-        headphoneUsage: "Usually uses headphones",
-        studyCollaboration: "Mix of both",
-      },
-      room_environment: {
-        roomVibe: "Balanced",
-        cleanlinessHabits: "Organized",
-        roomOrganization: "Tidy shared areas",
-        sleepingLight: "Dim light",
-        coolingPreference: "AC preferred",
-        sharingCommonItems: "Ask before borrowing",
-      },
-      social_preferences: {
-        personalityPreference: "Ambivert",
-        socialInteraction: "Moderately Social",
-        personalSpace: "Moderate boundaries",
-        visitorComfort: "Occasional daytime visitors (within hostel rules)",
-        conflictResolution: "Direct & calm conversation",
-      },
-    },
-  },
-  {
-    id: "cohort-13",
-    studentId: "RS-2026-0613",
-    name: "Anjali Iyer",
-    department: "B.Tech Computer Science",
-    preferredHall: "Lavender Crest Hall (Block B)",
-    roomType: "Quad Sharing",
-    acPreference: "AC",
-    mlData: {
-      daily_lifestyle: {
-        wakeUpTime: "06:45",
-        sleepingTime: "22:45",
-        chronotype: "Early bird",
-        dailyRoutine: "Balanced routine",
-        morningAlarmUsage: "Single gentle alarm",
-      },
-      study_habits: {
-        preferredStudyTime: "Evening",
-        studyEnvironment: "Complete silence",
-        studyLocation: "Room",
-        headphoneUsage: "Always uses headphones",
-        studyCollaboration: "Study alone",
-      },
-      room_environment: {
-        roomVibe: "Quiet room",
-        cleanlinessHabits: "Very Neat",
-        roomOrganization: "Tidy shared areas",
-        sleepingLight: "Lights off",
-        coolingPreference: "AC preferred",
-        sharingCommonItems: "Ask before borrowing",
-      },
-      social_preferences: {
-        personalityPreference: "Ambivert",
-        socialInteraction: "Moderately Social",
-        personalSpace: "Moderate boundaries",
-        visitorComfort: "Occasional daytime visitors (within hostel rules)",
-        conflictResolution: "Direct & calm conversation",
-      },
-    },
-  },
-  {
-    id: "cohort-14",
-    studentId: "RS-2026-0614",
-    name: "Sneha Kulkarni",
-    department: "B.Sc Statistics",
-    preferredHall: "Lavender Crest Hall (Block B)",
-    roomType: "Quad Sharing",
-    acPreference: "AC",
-    mlData: {
-      daily_lifestyle: {
-        wakeUpTime: "07:20",
-        sleepingTime: "23:20",
-        chronotype: "Flexible",
-        dailyRoutine: "Balanced routine",
-        morningAlarmUsage: "Single gentle alarm",
-      },
-      study_habits: {
-        preferredStudyTime: "Afternoon",
-        studyEnvironment: "Low noise",
-        studyLocation: "Both",
-        headphoneUsage: "Usually uses headphones",
-        studyCollaboration: "Mix of both",
-      },
-      room_environment: {
-        roomVibe: "Balanced",
-        cleanlinessHabits: "Organized",
-        roomOrganization: "Tidy shared areas",
-        sleepingLight: "Dim light",
-        coolingPreference: "AC preferred",
-        sharingCommonItems: "Happy to share essentials",
-      },
-      social_preferences: {
-        personalityPreference: "Extrovert",
-        socialInteraction: "Social & Outgoing",
-        personalSpace: "Moderate boundaries",
-        visitorComfort: "Visitors welcome (within hostel rules)",
-        conflictResolution: "Direct & calm conversation",
-      },
-    },
-  },
-  {
-    id: "cohort-15",
-    studentId: "RS-2026-0615",
-    name: "Harshita Reddy",
-    department: "B.Tech Chemical",
-    preferredHall: "Violet Courtyard (Block A)",
-    roomType: "Quad Sharing",
-    acPreference: "Non-AC",
-    mlData: {
-      daily_lifestyle: {
-        wakeUpTime: "06:30",
-        sleepingTime: "22:30",
-        chronotype: "Early bird",
-        dailyRoutine: "Balanced routine",
-        morningAlarmUsage: "Single gentle alarm",
-      },
-      study_habits: {
-        preferredStudyTime: "Morning",
-        studyEnvironment: "Complete silence",
-        studyLocation: "Library",
-        headphoneUsage: "Usually uses headphones",
-        studyCollaboration: "Mix of both",
-      },
-      room_environment: {
-        roomVibe: "Balanced",
-        cleanlinessHabits: "Organized",
-        roomOrganization: "Tidy shared areas",
-        sleepingLight: "Lights off",
-        coolingPreference: "Ceiling fan preferred",
-        sharingCommonItems: "Ask before borrowing",
-      },
-      social_preferences: {
-        personalityPreference: "Ambivert",
-        socialInteraction: "Moderately Social",
-        personalSpace: "Moderate boundaries",
-        visitorComfort: "Occasional daytime visitors (within hostel rules)",
-        conflictResolution: "Direct & calm conversation",
-      },
-    },
-  },
-  {
-    id: "cohort-16",
-    studentId: "RS-2026-0616",
-    name: "Niharika Das",
-    department: "B.Tech Aerospace",
-    preferredHall: "Orchid North Wing (Block C)",
-    roomType: "Quad Sharing",
-    acPreference: "AC",
-    mlData: {
-      daily_lifestyle: {
-        wakeUpTime: "08:45",
-        sleepingTime: "00:45",
-        chronotype: "Night owl",
-        dailyRoutine: "Flexible / spontaneous",
-        morningAlarmUsage: "Vibration / silent alarm",
-      },
-      study_habits: {
-        preferredStudyTime: "Late Night",
-        studyEnvironment: "Low noise",
-        studyLocation: "Room",
-        headphoneUsage: "Always uses headphones",
-        studyCollaboration: "Study alone",
-      },
-      room_environment: {
-        roomVibe: "Quiet room",
-        cleanlinessHabits: "Very Neat",
-        roomOrganization: "Tidy shared areas",
-        sleepingLight: "Dim light",
-        coolingPreference: "AC preferred",
-        sharingCommonItems: "Prefer keeping items separate",
-      },
-      social_preferences: {
-        personalityPreference: "Introvert",
-        socialInteraction: "Quiet & Independent",
-        personalSpace: "High personal space",
-        visitorComfort: "Prefer no room visitors",
-        conflictResolution: "Written / polite check-in",
-      },
-    },
-  },
-];
-
-const INITIAL_REQUESTS: PortalRequest[] = [
-  {
-    id: "req-1",
-    candidateId: "cand-1",
-    studentName: "Meera Deshmukh",
-    initials: "MD",
-    academicYear: "2nd Year · B.Tech IT",
-    direction: "Incoming",
-    type: "Roommate Pair",
-    message:
-      "Hi Ananya! Our sleep schedules and Block B preferences match really closely. Would love to pair for Twin Sharing.",
-    status: "Pending",
-    submittedLabel: "2 hours ago (Sample)",
-  },
-  {
-    id: "req-2",
-    candidateId: "cand-3",
-    studentName: "Kavya Subramanian",
-    initials: "KS",
-    academicYear: "1st Year · B.Des",
-    direction: "Outgoing",
-    type: "Group Invite",
-    message:
-      "Interested in forming a quiet-hours roommate pair for Fall 2026.",
-    status: "Pending",
-    submittedLabel: "Yesterday (Sample)",
-  },
-];
 
 function computeInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -936,10 +248,10 @@ function deriveSummaryFromQuestionnaire(
     next.studyHabits.studyEnvironment === "Complete silence"
       ? "Silent Room Study"
       : next.studyHabits.studyLocation === "Library"
-      ? "Library Focused"
-      : next.studyHabits.headphoneUsage.includes("headphones")
-      ? "Headphones / Desk"
-      : fallback.studyHabits;
+        ? "Library Focused"
+        : next.studyHabits.headphoneUsage.includes("headphones")
+          ? "Headphones / Desk"
+          : fallback.studyHabits;
   const cleanliness =
     next.roomEnvironment.cleanlinessHabits || fallback.cleanliness;
 
@@ -996,19 +308,19 @@ function hydrateQuestionnaireFromRow(
   };
 }
 
-function mapOtherStudentToSeed(
-  prefRow: SupabasePreferenceRow,
-  profileRow?: SupabaseProfileRow
+function mapStudentProfileToSeed(
+  profileRow: SupabaseProfileRow,
+  prefRow?: SupabasePreferenceRow
 ): CandidateSeed {
-  const name = profileRow?.full_name?.trim() || "Registered Student";
-  const mlData: StructuredLifestyleML = prefRow.structured_lifestyle_ml ?? {};
+  const name = profileRow.full_name?.trim() || "Registered Student";
+  const mlData: StructuredLifestyleML = prefRow?.structured_lifestyle_ml ?? {};
   const chronotype = mlData.daily_lifestyle?.chronotype;
   const sleepSchedule: RoommateCandidate["sleepSchedule"] =
     chronotype === "Night owl"
       ? "Night Owl"
       : chronotype === "Flexible"
-      ? "Balanced"
-      : "Early Riser";
+        ? "Balanced"
+        : "Early Riser";
 
   const socialRaw = mlData.social_preferences?.socialInteraction;
   const socialPreference: RoommateCandidate["socialPreference"] =
@@ -1024,8 +336,8 @@ function mapOtherStudentToSeed(
     studyEnv === "Complete silence"
       ? "Silent Room Study"
       : studyLoc === "Library"
-      ? "Library Focused"
-      : "Headphones / Desk";
+        ? "Library Focused"
+        : "Headphones / Desk";
 
   const cleanRaw = mlData.room_environment?.cleanlinessHabits;
   const cleanliness: RoommateCandidate["cleanliness"] =
@@ -1036,30 +348,33 @@ function mapOtherStudentToSeed(
       : "Organized";
 
   return {
-    id: prefRow.user_id,
-    studentId: profileRow?.student_id?.trim() || "RS-REG",
-    email: profileRow?.email?.trim() || undefined,
+    id: profileRow.id,
+    studentId: profileRow.student_id?.trim() || "Pending ID",
+    email: profileRow.email?.trim() || undefined,
     name,
     initials: computeInitials(name),
-    academicYear: profileRow?.academic_year?.trim() || "Student",
-    department: profileRow?.department?.trim() || "University Hostel",
+    academicYear: profileRow.academic_year?.trim() || "Student",
+    department: profileRow.department?.trim() || "University Hostel",
     preferredHall:
-      prefRow.accommodation_preferences?.preferredHostelBlock ||
-      profileRow?.preferred_hall ||
-      "Lavender Crest Hall (Block B)",
+      prefRow?.accommodation_preferences?.preferredHostelBlock &&
+      prefRow.accommodation_preferences.preferredHostelBlock !== "No preference"
+        ? prefRow.accommodation_preferences.preferredHostelBlock
+        : profileRow.preferred_hall?.trim() || "Lavender Crest Hall (Block B)",
     roomType:
-      prefRow.accommodation_preferences?.roomType ||
-      profileRow?.room_type ||
-      "Double",
+      prefRow?.accommodation_preferences?.roomType ||
+      profileRow.room_type?.trim() ||
+      "Quad Sharing",
     acPreference:
-      prefRow.accommodation_preferences?.acPreference || undefined,
+      prefRow?.accommodation_preferences?.acPreference || undefined,
     sleepSchedule,
     socialPreference,
     studyHabits,
     cleanliness,
     bio:
-      profileRow?.bio?.trim() ||
-      "Registered RoomSync student with submitted lifestyle preferences.",
+      profileRow.bio?.trim() ||
+      (prefRow
+        ? "Registered RoomSync student with submitted lifestyle preferences."
+        : "Registered RoomSync student profile."),
     mlData,
     isRealStudent: true,
   };
@@ -1068,15 +383,22 @@ function mapOtherStudentToSeed(
 const PortalContext = createContext<PortalContextValue | null>(null);
 
 export function PortalProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  const pathname = usePathname();
   const [userId, setUserId] = useState<string | null>(null);
   const [role, setRole] = useState<PortalRole>("student");
+  const [isAuthResolved, setIsAuthResolved] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isLoadingStudents, setIsLoadingStudents] = useState(false);
+  const [studentsLoadError, setStudentsLoadError] = useState<string | null>(
+    null
+  );
   const [lastSyncMessage, setLastSyncMessage] = useState<string | null>(null);
 
-  const [profile, setProfile] = useState<StudentProfile>(INITIAL_PROFILE);
-  const [preferences, setPreferences] = useState<LifestylePreferences>(
-    INITIAL_PREFERENCES
-  );
+  const [profile, setProfile] = useState<StudentProfile>(EMPTY_PROFILE);
+  const [profileSubmitted, setProfileSubmitted] = useState(false);
+  const [preferences, setPreferences] =
+    useState<LifestylePreferences>(EMPTY_PREFERENCES);
   const [questionnaire, setQuestionnaire] =
     useState<PreferenceQuestionnaireState>(INITIAL_QUESTIONNAIRE_STATE);
   const [questionnaireStatus, setQuestionnaireStatus] = useState<
@@ -1085,316 +407,356 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
   const [realStudentSeeds, setRealStudentSeeds] = useState<CandidateSeed[]>([]);
   const [allocatedRoom, setAllocatedRoom] =
     useState<PublishedRoomAllocation | null>(null);
-  const [favouriteIds, setFavouriteIds] = useState<string[]>([
-    "cand-1",
-    "cand-2",
-  ]);
-  const [requests, setRequests] = useState<PortalRequest[]>(INITIAL_REQUESTS);
+  const [favouriteIds, setFavouriteIds] = useState<string[]>([]);
+  const [requests, setRequests] = useState<PortalRequest[]>([]);
   const [group, setGroup] = useState<RoommateGroup | null>(null);
   const [applicationSubmitted, setApplicationSubmitted] = useState(false);
 
-  const resetToDemoFallback = useCallback(() => {
+  const resetToSignedOutState = useCallback(() => {
     setUserId(null);
     setRole("student");
     setLastSyncMessage(null);
-    setProfile(INITIAL_PROFILE);
-    setPreferences(INITIAL_PREFERENCES);
+    setStudentsLoadError(null);
+    setProfile(EMPTY_PROFILE);
+    setProfileSubmitted(false);
+    setPreferences(EMPTY_PREFERENCES);
     setQuestionnaire(INITIAL_QUESTIONNAIRE_STATE);
     setQuestionnaireStatus("editing");
     setRealStudentSeeds([]);
     setAllocatedRoom(null);
+    setFavouriteIds([]);
+    setRequests([]);
+    setGroup(null);
+    setApplicationSubmitted(false);
   }, []);
 
-  const hydrateAuthenticatedUser = useCallback(async (user: User) => {
+  const fetchRealStudentCohort = useCallback(async () => {
     const supabase = createClient();
-    if (!supabase) return;
-
-    setUserId(user.id);
-    const metaRole: PortalRole =
-      user.user_metadata?.role === "warden" ? "warden" : "student";
-
-    // 1. Fetch or initialize student_profiles row
-    const { data: profileRow } = await supabase
-      .from("student_profiles")
-      .select("*")
-      .eq("id", user.id)
-      .maybeSingle<SupabaseProfileRow>();
-
-    if (profileRow) {
-      const resolvedRole: PortalRole =
-        profileRow.role === "warden" ||
-        (!profileRow.role && metaRole === "warden")
-          ? "warden"
-          : "student";
-      setRole(resolvedRole);
-
-      const fullName =
-        profileRow.full_name?.trim() ||
-        (typeof user.user_metadata?.full_name === "string"
-          ? user.user_metadata.full_name
-          : resolvedRole === "warden"
-            ? "Hostel Warden"
-            : "Student");
-      setProfile({
-        name: fullName,
-        initials: computeInitials(fullName),
-        studentId:
-          profileRow.student_id ||
-          (resolvedRole === "warden" ? "Warden Staff" : "Pending ID"),
-        email: profileRow.email || user.email || "",
-        academicYear: profileRow.academic_year || "1st Year (Freshman)",
-        department: profileRow.department || "General Studies",
-        preferredHall:
-          profileRow.preferred_hall || "Lavender Crest Hall (Block B)",
-        roomType: profileRow.room_type || "Twin Sharing · AC",
-        bio: profileRow.bio || "",
-      });
-    } else {
-      setRole(metaRole);
-      const metaName =
-        typeof user.user_metadata?.full_name === "string"
-          ? user.user_metadata.full_name
-          : user.email?.split("@")[0] ||
-            (metaRole === "warden" ? "Hostel Warden" : "Student");
-      const metaStudentId =
-        typeof user.user_metadata?.student_id === "string" &&
-        user.user_metadata.student_id.trim()
-          ? user.user_metadata.student_id.trim()
-          : null;
-      const metaDept =
-        typeof user.user_metadata?.department === "string"
-          ? user.user_metadata.department
-          : "";
-      const metaYear =
-        typeof user.user_metadata?.academic_year === "string"
-          ? user.user_metadata.academic_year
-          : metaRole === "warden"
-            ? "Hostel Administration"
-            : "1st Year (Freshman)";
-
-      const { error: upsertErr } = await supabase.from("student_profiles").upsert({
-        id: user.id,
-        full_name: metaName,
-        email: user.email || "",
-        student_id: metaStudentId,
-        department: metaDept,
-        academic_year: metaYear,
-        role: metaRole,
-      });
-
-      if (upsertErr) {
-        await supabase.from("student_profiles").upsert({
-          id: user.id,
-          full_name: metaName,
-          email: user.email || "",
-          student_id: metaStudentId,
-          department: metaDept,
-          academic_year: metaYear,
-        });
-      }
-
-      setProfile({
-        name: metaName,
-        initials: computeInitials(metaName),
-        studentId:
-          metaStudentId ||
-          (metaRole === "warden" ? "Warden Staff" : "Pending ID"),
-        email: user.email || "",
-        academicYear: metaYear,
-        department: metaDept || "General Studies",
-        preferredHall: "Lavender Crest Hall (Block B)",
-        roomType: "Twin Sharing · AC",
-        bio: "",
-      });
+    if (!supabase) {
+      setRealStudentSeeds([]);
+      setStudentsLoadError("Supabase client is not configured.");
+      return;
     }
 
-    // 2. Fetch student's own draft and submitted roommate_preferences rows
-    const { data: prefRows } = await supabase
-      .from("roommate_preferences")
-      .select(
-        "user_id, record_kind, structured_lifestyle_ml, accommodation_preferences, human_review_notes"
-      )
-      .eq("user_id", user.id)
-      .in("record_kind", ["draft", "submitted"])
-      .returns<SupabasePreferenceRow[]>();
+    setIsLoadingStudents(true);
+    setStudentsLoadError(null);
 
-    if (prefRows && prefRows.length > 0) {
-      const submittedRow = prefRows.find((r) => r.record_kind === "submitted");
-      const draftRow = prefRows.find((r) => r.record_kind === "draft");
-      const activeRow = submittedRow ?? draftRow;
-
-      if (activeRow) {
-        const hydrated = hydrateQuestionnaireFromRow(activeRow);
-        setQuestionnaire(hydrated);
-        setQuestionnaireStatus(activeRow.record_kind);
-        setPreferences((prev) =>
-          deriveSummaryFromQuestionnaire(hydrated, prev)
-        );
-      }
-    }
-
-    // 3. Fetch other students' submitted preferences if permitted by RLS/views
-    const { data: otherPrefRows, error: otherPrefError } = await supabase
-      .from("roommate_preferences")
-      .select(
-        "user_id, record_kind, structured_lifestyle_ml, accommodation_preferences, human_review_notes"
-      )
-      .eq("record_kind", "submitted")
-      .neq("user_id", user.id)
-      .returns<SupabasePreferenceRow[]>();
-
-    if (!otherPrefError && otherPrefRows && otherPrefRows.length > 0) {
-      const otherIds = otherPrefRows.map((r) => r.user_id);
-      const { data: otherProfiles } = await supabase
+    try {
+      const { data: studentProfiles, error: profilesError } = await supabase
         .from("student_profiles")
         .select(
-          "id, student_id, full_name, email, academic_year, department, preferred_hall, room_type, bio"
+          "id, student_id, full_name, email, academic_year, department, preferred_hall, room_type, bio, role"
         )
-        .in("id", otherIds)
+        .eq("role", "student")
         .returns<SupabaseProfileRow[]>();
 
-      const profileMap = new Map(
-        (otherProfiles ?? []).map((p) => [p.id, p])
-      );
+      if (profilesError) {
+        setRealStudentSeeds([]);
+        setStudentsLoadError(profilesError.message);
+        return;
+      }
+
+      if (!studentProfiles || studentProfiles.length === 0) {
+        setRealStudentSeeds([]);
+        return;
+      }
+
+      const studentIds = studentProfiles.map((p) => p.id);
+      const { data: prefRows } = await supabase
+        .from("roommate_preferences")
+        .select(
+          "user_id, record_kind, structured_lifestyle_ml, accommodation_preferences, human_review_notes"
+        )
+        .in("user_id", studentIds)
+        .in("record_kind", ["submitted", "draft"])
+        .returns<SupabasePreferenceRow[]>();
+
+      const prefMap = new Map<string, SupabasePreferenceRow>();
+      for (const row of prefRows ?? []) {
+        const existing = prefMap.get(row.user_id);
+        // Prefer submitted over draft
+        if (!existing || row.record_kind === "submitted") {
+          prefMap.set(row.user_id, row);
+        }
+      }
+
       setRealStudentSeeds(
-        otherPrefRows.map((row) =>
-          mapOtherStudentToSeed(row, profileMap.get(row.user_id))
+        studentProfiles.map((p) =>
+          mapStudentProfileToSeed(p, prefMap.get(p.id))
         )
       );
-    } else {
+    } catch {
       setRealStudentSeeds([]);
+      setStudentsLoadError("Failed to load student profiles from Supabase.");
+    } finally {
+      setIsLoadingStudents(false);
     }
+  }, []);
 
-    // 4. Fetch logged-in student's published room from public.room_allocations
-    const userEmail = (profileRow?.email || user.email || "")
-      .trim()
-      .toLowerCase();
-    const userStudentId = (
-      profileRow?.student_id ||
-      (typeof user.user_metadata?.student_id === "string"
-        ? user.user_metadata.student_id
-        : "")
-    )
-      .trim()
-      .toLowerCase();
-    const { data: allocationRows, error: allocationError } = await supabase
-      .from("room_allocations")
-      .select("*")
-      .eq("status", "published");
+  const hydrateAuthenticatedUser = useCallback(
+    async (user: User) => {
+      const supabase = createClient();
+      if (!supabase) return;
 
-    if (!allocationError && Array.isArray(allocationRows)) {
-      const matchedRow = allocationRows.find((row) => {
-        const rawMembers = (row as Record<string, unknown>).members;
-        if (!Array.isArray(rawMembers)) return false;
-        return rawMembers.some((member) => {
-          if (!member || typeof member !== "object") return false;
-          const rec = member as Record<string, unknown>;
-          const mId = typeof rec.id === "string" ? rec.id.trim() : "";
-          const mEmail =
-            typeof rec.email === "string" ? rec.email.trim().toLowerCase() : "";
-          const mStudentId =
-            typeof rec.student_id === "string"
-              ? rec.student_id.trim().toLowerCase()
-              : typeof rec.studentId === "string"
-                ? rec.studentId.trim().toLowerCase()
-                : "";
-          return (
-            (mId !== "" && mId === user.id) ||
-            (mEmail !== "" && userEmail !== "" && mEmail === userEmail) ||
-            (mStudentId !== "" &&
-              userStudentId !== "" &&
-              mStudentId === userStudentId)
-          );
-        });
-      }) as Record<string, unknown> | undefined;
+      setUserId(user.id);
 
-      if (matchedRow) {
-        const rawMembers = Array.isArray(matchedRow.members)
-          ? matchedRow.members
-          : [];
-        const parsedMembers: PublishedRoomMember[] = rawMembers
-          .filter(
-            (m): m is Record<string, unknown> =>
-              Boolean(m) && typeof m === "object"
+      // 1. Fetch or initialize student_profiles row (role resolved strictly from public.student_profiles)
+      const { data: profileRow } = await supabase
+        .from("student_profiles")
+        .select("*")
+        .eq("id", user.id)
+        .maybeSingle<SupabaseProfileRow>();
+
+      if (profileRow) {
+        const resolvedRole: PortalRole =
+          profileRow.role === "warden" ? "warden" : "student";
+        setRole(resolvedRole);
+        setProfileSubmitted(
+          Boolean(
+            profileRow.profile_submitted === true ||
+              user.user_metadata?.profile_submitted === true
           )
-          .map((m, idx) => ({
-            id: typeof m.id === "string" ? m.id : `member-${idx}`,
-            name: typeof m.name === "string" ? m.name : "Roommate",
-            department:
-              typeof m.department === "string"
-                ? m.department
-                : "University Hostel",
-            studentId:
-              typeof m.student_id === "string"
-                ? m.student_id
-                : typeof m.studentId === "string"
-                  ? m.studentId
-                  : "Pending ID",
-            email: typeof m.email === "string" ? m.email : undefined,
-          }));
-
-        const rawTraits = Array.isArray(matchedRow.matched_traits)
-          ? matchedRow.matched_traits
-          : Array.isArray(matchedRow.matchedTraits)
-            ? matchedRow.matchedTraits
-            : [];
-        const parsedTraits = rawTraits.filter(
-          (t): t is string => typeof t === "string" && t.trim().length > 0
         );
 
-        setAllocatedRoom({
-          roomNumber:
-            typeof matchedRow.room_number === "string"
-              ? matchedRow.room_number
-              : typeof matchedRow.roomNumber === "string"
-                ? matchedRow.roomNumber
-                : "Assigned",
-          hostelBlock:
-            typeof matchedRow.hostel_block === "string"
-              ? matchedRow.hostel_block
-              : typeof matchedRow.hall === "string"
-                ? matchedRow.hall
-                : "Hostel Block",
-          acType:
-            typeof matchedRow.ac_type === "string"
-              ? matchedRow.ac_type
-              : typeof matchedRow.acType === "string"
-                ? matchedRow.acType
-                : "AC",
-          roomType:
-            typeof matchedRow.room_type === "string"
-              ? matchedRow.room_type
-              : "Quad Sharing",
-          averageCompatibility:
-            typeof matchedRow.average_compatibility === "number"
-              ? matchedRow.average_compatibility
-              : typeof matchedRow.averageCompatibility === "number"
-                ? matchedRow.averageCompatibility
-                : 0,
-          matchedTraits: parsedTraits,
-          members: parsedMembers,
+        const fullName =
+          profileRow.full_name?.trim() ||
+          (typeof user.user_metadata?.full_name === "string"
+            ? user.user_metadata.full_name
+            : resolvedRole === "warden"
+              ? "Hostel Warden"
+              : "Student");
+        setProfile({
+          name: fullName,
+          initials: computeInitials(fullName),
+          studentId:
+            profileRow.student_id ||
+            (resolvedRole === "warden" ? "Warden Staff" : "Pending ID"),
+          email: profileRow.email || user.email || "",
+          academicYear: profileRow.academic_year || "1st Year (Freshman)",
+          department: profileRow.department || "General Studies",
+          preferredHall: profileRow.preferred_hall?.trim() || "",
+          roomType: profileRow.room_type?.trim() || "",
+          bio: profileRow.bio || "",
         });
+      } else {
+        setRole("student");
+        setProfileSubmitted(false);
+        const metaName =
+          typeof user.user_metadata?.full_name === "string"
+            ? user.user_metadata.full_name
+            : user.email?.split("@")[0] || "Student";
+        const metaStudentId =
+          typeof user.user_metadata?.student_id === "string" &&
+          user.user_metadata.student_id.trim()
+            ? user.user_metadata.student_id.trim()
+            : null;
+        const metaDept =
+          typeof user.user_metadata?.department === "string"
+            ? user.user_metadata.department
+            : "";
+        const metaYear =
+          typeof user.user_metadata?.academic_year === "string"
+            ? user.user_metadata.academic_year
+            : "1st Year (Freshman)";
+
+        setProfile({
+          name: metaName,
+          initials: computeInitials(metaName),
+          studentId: metaStudentId || "Pending ID",
+          email: user.email || "",
+          academicYear: metaYear,
+          department: metaDept || "",
+          preferredHall: "",
+          roomType: "",
+          bio: "",
+        });
+      }
+
+      // 2. Fetch user's own draft and submitted roommate_preferences rows
+      const { data: prefRows } = await supabase
+        .from("roommate_preferences")
+        .select(
+          "user_id, record_kind, structured_lifestyle_ml, accommodation_preferences, human_review_notes"
+        )
+        .eq("user_id", user.id)
+        .in("record_kind", ["draft", "submitted"])
+        .returns<SupabasePreferenceRow[]>();
+
+      if (prefRows && prefRows.length > 0) {
+        const submittedRow = prefRows.find(
+          (r) => r.record_kind === "submitted"
+        );
+        const draftRow = prefRows.find((r) => r.record_kind === "draft");
+        const activeRow = submittedRow ?? draftRow;
+
+        if (activeRow) {
+          const hydrated = hydrateQuestionnaireFromRow(activeRow);
+          setQuestionnaire(hydrated);
+          setQuestionnaireStatus(activeRow.record_kind);
+          setPreferences((prev) =>
+            deriveSummaryFromQuestionnaire(hydrated, prev)
+          );
+        }
+      } else {
+        setQuestionnaire(INITIAL_QUESTIONNAIRE_STATE);
+        setQuestionnaireStatus("editing");
+        setPreferences(EMPTY_PREFERENCES);
+      }
+
+      // 3. Fetch real students from public.student_profiles where role = 'student'
+      await fetchRealStudentCohort();
+
+      // 4. Fetch logged-in student's published room from public.room_allocations
+      const userEmail = (profileRow?.email || user.email || "")
+        .trim()
+        .toLowerCase();
+      const userStudentId = (
+        profileRow?.student_id ||
+        (typeof user.user_metadata?.student_id === "string"
+          ? user.user_metadata.student_id
+          : "")
+      )
+        .trim()
+        .toLowerCase();
+      const { data: allocationRows, error: allocationError } = await supabase
+        .from("room_allocations")
+        .select("*")
+        .eq("status", "published");
+
+      if (!allocationError && Array.isArray(allocationRows)) {
+        const matchedRow = allocationRows.find((row) => {
+          const rawMembers = (row as Record<string, unknown>).members;
+          if (!Array.isArray(rawMembers)) return false;
+          return rawMembers.some((member) => {
+            if (!member || typeof member !== "object") return false;
+            const rec = member as Record<string, unknown>;
+            const mId = typeof rec.id === "string" ? rec.id.trim() : "";
+            const mEmail =
+              typeof rec.email === "string"
+                ? rec.email.trim().toLowerCase()
+                : "";
+            const mStudentId =
+              typeof rec.student_id === "string"
+                ? rec.student_id.trim().toLowerCase()
+                : typeof rec.studentId === "string"
+                  ? rec.studentId.trim().toLowerCase()
+                  : "";
+            return (
+              (mId !== "" && mId === user.id) ||
+              (mEmail !== "" && userEmail !== "" && mEmail === userEmail) ||
+              (mStudentId !== "" &&
+                userStudentId !== "" &&
+                mStudentId === userStudentId)
+            );
+          });
+        }) as Record<string, unknown> | undefined;
+
+        if (matchedRow) {
+          const rawMembers = Array.isArray(matchedRow.members)
+            ? matchedRow.members
+            : [];
+          const parsedMembers: PublishedRoomMember[] = rawMembers
+            .filter(
+              (m): m is Record<string, unknown> =>
+                Boolean(m) && typeof m === "object"
+            )
+            .map((m, idx) => ({
+              id: typeof m.id === "string" ? m.id : `member-${idx}`,
+              name: typeof m.name === "string" ? m.name : "Roommate",
+              department:
+                typeof m.department === "string"
+                  ? m.department
+                  : "University Hostel",
+              studentId:
+                typeof m.student_id === "string"
+                  ? m.student_id
+                  : typeof m.studentId === "string"
+                    ? m.studentId
+                    : "Pending ID",
+              email: typeof m.email === "string" ? m.email : undefined,
+            }));
+
+          const rawTraits = Array.isArray(matchedRow.matched_traits)
+            ? matchedRow.matched_traits
+            : Array.isArray(matchedRow.matchedTraits)
+              ? matchedRow.matchedTraits
+              : [];
+          const parsedTraits = rawTraits.filter(
+            (t): t is string => typeof t === "string" && t.trim().length > 0
+          );
+
+          setAllocatedRoom({
+            roomNumber:
+              typeof matchedRow.room_number === "string"
+                ? matchedRow.room_number
+                : typeof matchedRow.roomNumber === "string"
+                  ? matchedRow.roomNumber
+                  : "Assigned",
+            hostelBlock:
+              typeof matchedRow.hostel_block === "string"
+                ? matchedRow.hostel_block
+                : typeof matchedRow.hall === "string"
+                  ? matchedRow.hall
+                  : "Hostel Block",
+            acType:
+              typeof matchedRow.ac_type === "string"
+                ? matchedRow.ac_type
+                : typeof matchedRow.acType === "string"
+                  ? matchedRow.acType
+                  : "AC",
+            roomType:
+              typeof matchedRow.room_type === "string"
+                ? matchedRow.room_type
+                : "Quad Sharing",
+            averageCompatibility:
+              typeof matchedRow.average_compatibility === "number"
+                ? matchedRow.average_compatibility
+                : typeof matchedRow.averageCompatibility === "number"
+                  ? matchedRow.averageCompatibility
+                  : 0,
+            matchedTraits: parsedTraits,
+            members: parsedMembers,
+          });
+        } else {
+          setAllocatedRoom(null);
+        }
       } else {
         setAllocatedRoom(null);
       }
-    } else {
-      setAllocatedRoom(null);
-    }
-  }, []);
+    },
+    [fetchRealStudentCohort]
+  );
 
   useEffect(() => {
-    const supabase = createClient();
-    if (!supabase) return;
-
     let isMounted = true;
+    const supabase = createClient();
+
+    if (!supabase) {
+      void Promise.resolve().then(() => {
+        if (isMounted) {
+          setIsAuthResolved(true);
+        }
+      });
+      return () => {
+        isMounted = false;
+      };
+    }
 
     const initSession = async () => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!isMounted) return;
-      if (user) {
-        await hydrateAuthenticatedUser(user);
+      try {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        if (!isMounted) return;
+        if (user) {
+          await hydrateAuthenticatedUser(user);
+        } else {
+          resetToSignedOutState();
+        }
+      } finally {
+        if (isMounted) {
+          setIsAuthResolved(true);
+        }
       }
     };
 
@@ -1402,12 +764,21 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
       if (!isMounted) return;
       if (session?.user) {
-        void hydrateAuthenticatedUser(session.user);
+        void hydrateAuthenticatedUser(session.user).finally(() => {
+          if (isMounted) {
+            setIsAuthResolved(true);
+          }
+        });
       } else {
-        resetToDemoFallback();
+        resetToSignedOutState();
+        setIsAuthResolved(true);
+        if (event === "SIGNED_OUT" && pathname !== "/login") {
+          router.replace("/login");
+          router.refresh();
+        }
       }
     });
 
@@ -1415,47 +786,40 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
       isMounted = false;
       subscription.unsubscribe();
     };
-  }, [hydrateAuthenticatedUser, resetToDemoFallback]);
+  }, [hydrateAuthenticatedUser, pathname, resetToSignedOutState, router]);
 
-  // Dynamically score and sort candidates whenever questionnaire or real students change
+  // Dynamically score and sort real Supabase student candidates (excluding current user)
   const candidates = useMemo<RoommateCandidate[]>(() => {
     const userMl = toStructuredLifestyleML(questionnaire);
 
-    const scoreSeed = (seed: CandidateSeed): RoommateCandidate => {
-      const { score, matchedTraits } = computePairwiseCompatibility(
-        userMl,
-        seed.mlData
-      );
-      return {
-        id: seed.id,
-        name: seed.name,
-        initials: seed.initials,
-        academicYear: seed.academicYear,
-        department: seed.department,
-        preferredHall: seed.preferredHall,
-        sleepSchedule: seed.sleepSchedule,
-        socialPreference: seed.socialPreference,
-        studyHabits: seed.studyHabits,
-        cleanliness: seed.cleanliness,
-        compatibilityScore: score,
-        bio: seed.bio,
-        tags: matchedTraits,
-        isRealStudent: seed.isRealStudent,
-      };
-    };
-
-    const scoredReal = realStudentSeeds
-      .map(scoreSeed)
+    return realStudentSeeds
+      .filter((seed) => seed.id !== userId)
+      .map((seed): RoommateCandidate => {
+        const { score, matchedTraits } = computePairwiseCompatibility(
+          userMl,
+          seed.mlData
+        );
+        return {
+          id: seed.id,
+          name: seed.name,
+          initials: seed.initials,
+          academicYear: seed.academicYear,
+          department: seed.department,
+          preferredHall: seed.preferredHall,
+          sleepSchedule: seed.sleepSchedule,
+          socialPreference: seed.socialPreference,
+          studyHabits: seed.studyHabits,
+          cleanliness: seed.cleanliness,
+          compatibilityScore: score,
+          bio: seed.bio,
+          tags: matchedTraits,
+          isRealStudent: seed.isRealStudent,
+        };
+      })
       .sort((a, b) => b.compatibilityScore - a.compatibilityScore);
+  }, [questionnaire, realStudentSeeds, userId]);
 
-    const scoredSamples = SAMPLE_CANDIDATE_SEEDS.map(scoreSeed).sort(
-      (a, b) => b.compatibilityScore - a.compatibilityScore
-    );
-
-    return [...scoredReal, ...scoredSamples];
-  }, [questionnaire, realStudentSeeds]);
-
-  // Combined cohort for Warden 4-member room allocation (16+ students across Block A, B, C)
+  // Real Supabase students strictly from public.student_profiles (role = 'student')
   const allStudentsForAllocation = useMemo<AllocationStudent[]>(() => {
     const mapSeedToAllocation = (seed: CandidateSeed): AllocationStudent => ({
       id: seed.id,
@@ -1467,39 +831,37 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
       roomType: seed.roomType,
       acPreference: seed.acPreference,
       mlData: seed.mlData,
-      isRealStudent: seed.isRealStudent,
+      isCurrentUser: seed.id === userId,
+      isRealStudent: true,
     });
 
-    const baseCohort: AllocationStudent[] = [
-      ...realStudentSeeds.map(mapSeedToAllocation),
-      ...SAMPLE_CANDIDATE_SEEDS.map(mapSeedToAllocation),
-      ...ALLOCATION_EXTRA_COHORT,
-    ];
+    const realCohort = realStudentSeeds.map(mapSeedToAllocation);
 
-    // Wardens manage rooms rather than occupying student beds
-    if (role === "warden") {
-      return baseCohort;
+    if (
+      userId &&
+      role === "student" &&
+      !realCohort.some((student) => student.id === userId)
+    ) {
+      realCohort.unshift({
+        id: userId,
+        name: profile.name,
+        studentId: profile.studentId,
+        department: profile.department,
+        email: profile.email || undefined,
+        preferredHall:
+          questionnaire.accommodation.preferredHostelBlock &&
+          questionnaire.accommodation.preferredHostelBlock !== "No preference"
+            ? questionnaire.accommodation.preferredHostelBlock
+            : profile.preferredHall,
+        roomType: questionnaire.accommodation.roomType || profile.roomType,
+        acPreference: questionnaire.accommodation.acPreference,
+        mlData: toStructuredLifestyleML(questionnaire),
+        isCurrentUser: true,
+        isRealStudent: true,
+      });
     }
 
-    const currentUserStudent: AllocationStudent = {
-      id: userId ?? "current-student",
-      name: profile.name,
-      studentId: profile.studentId,
-      department: profile.department,
-      email: profile.email || undefined,
-      preferredHall:
-        questionnaire.accommodation.preferredHostelBlock &&
-        questionnaire.accommodation.preferredHostelBlock !== "No preference"
-          ? questionnaire.accommodation.preferredHostelBlock
-          : profile.preferredHall,
-      roomType: questionnaire.accommodation.roomType || profile.roomType,
-      acPreference: questionnaire.accommodation.acPreference,
-      mlData: toStructuredLifestyleML(questionnaire),
-      isCurrentUser: true,
-      isRealStudent: Boolean(userId),
-    };
-
-    return [currentUserStudent, ...baseCohort];
+    return realCohort;
   }, [profile, questionnaire, realStudentSeeds, role, userId]);
 
   const runRoomAllocation = useCallback(
@@ -1521,7 +883,17 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
     if (supabase) {
       await supabase.auth.signOut();
     }
-    resetToDemoFallback();
+    resetToSignedOutState();
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.clear();
+        window.sessionStorage.clear();
+      } catch {
+        // Ignore storage access issues
+      }
+    }
+    router.replace("/login");
+    router.refresh();
   };
 
   const updateProfile = (patch: Partial<StudentProfile>) => {
@@ -1556,6 +928,113 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
+  const persistProfileToSupabase = async (
+    markSubmitted: boolean,
+    draftPatch?: Partial<StudentProfile>
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!userId) {
+      return {
+        ok: false,
+        error: "Please sign in first to save your profile to Supabase.",
+      };
+    }
+
+    const supabase = createClient();
+    if (!supabase) {
+      return {
+        ok: false,
+        error: "Supabase client is not configured.",
+      };
+    }
+
+    const nextName =
+      draftPatch?.name !== undefined ? draftPatch.name : profile.name;
+    const committedProfile: StudentProfile = {
+      ...profile,
+      ...draftPatch,
+      initials: computeInitials(nextName),
+    };
+
+    setIsSaving(true);
+    try {
+      const hasValidStudentId =
+        committedProfile.studentId.trim().length > 0 &&
+        committedProfile.studentId !== "Not Signed In" &&
+        committedProfile.studentId !== "Pending ID" &&
+        committedProfile.studentId !== "Warden Staff";
+
+      const upsertPayload: Record<string, unknown> = {
+        id: userId,
+        full_name: committedProfile.name.trim(),
+        email: committedProfile.email.trim(),
+        academic_year: committedProfile.academicYear,
+        department: committedProfile.department.trim(),
+        preferred_hall: committedProfile.preferredHall.trim() || null,
+        room_type: committedProfile.roomType.trim() || null,
+        bio: committedProfile.bio.trim(),
+        role,
+        ...(hasValidStudentId
+          ? { student_id: committedProfile.studentId.trim() }
+          : {}),
+      };
+
+      const { error } = await supabase
+        .from("student_profiles")
+        .upsert(upsertPayload);
+
+      if (error) {
+        return { ok: false, error: error.message };
+      }
+
+      setProfile({
+        ...committedProfile,
+        name: committedProfile.name.trim(),
+        email: committedProfile.email.trim(),
+        department: committedProfile.department.trim(),
+        bio: committedProfile.bio.trim(),
+        initials: computeInitials(committedProfile.name.trim()),
+      });
+
+      if (markSubmitted) {
+        const { error: metaError } = await supabase.auth.updateUser({
+          data: { profile_submitted: true },
+        });
+        if (metaError) {
+          return { ok: false, error: metaError.message };
+        }
+        setProfileSubmitted(true);
+      }
+
+      return { ok: true };
+    } catch {
+      return {
+        ok: false,
+        error: "Unexpected error saving profile to Supabase.",
+      };
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const saveProfileChanges = async (draftPatch?: Partial<StudentProfile>) => {
+    return persistProfileToSupabase(false, draftPatch);
+  };
+
+  const submitProfile = async (draftPatch?: Partial<StudentProfile>) => {
+    return persistProfileToSupabase(true, draftPatch);
+  };
+
+  const unlockProfileForEdit = async () => {
+    setProfileSubmitted(false);
+    if (!userId) return;
+    const supabase = createClient();
+    if (supabase) {
+      await supabase.auth.updateUser({
+        data: { profile_submitted: false },
+      });
+    }
+  };
+
   const updatePreferences = (patch: Partial<LifestylePreferences>) => {
     setPreferences((prev) => ({ ...prev, ...patch }));
   };
@@ -1574,24 +1053,21 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
   const persistPreferencesToSupabase = async (
     recordKind: "draft" | "submitted",
     next: PreferenceQuestionnaireState
-  ) => {
+  ): Promise<{ ok: boolean; message: string }> => {
     setQuestionnaire(next);
-    setQuestionnaireStatus(recordKind);
     syncSummaryFromQuestionnaire(next);
 
     if (!userId) {
-      setLastSyncMessage(
-        "Preview mode: Sign in to save permanently to Supabase"
-      );
-      return;
+      const msg = "Sign in to save your preferences to Supabase.";
+      setLastSyncMessage(msg);
+      return { ok: false, message: msg };
     }
 
     const supabase = createClient();
     if (!supabase) {
-      setLastSyncMessage(
-        "Preview mode: Supabase client not configured in .env.local"
-      );
-      return;
+      const msg = "Supabase client not configured in .env.local.";
+      setLastSyncMessage(msg);
+      return { ok: false, message: msg };
     }
 
     setIsSaving(true);
@@ -1617,27 +1093,33 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
       );
 
       if (error) {
-        setLastSyncMessage(`Supabase save failed: ${error.message}`);
-      } else {
-        setLastSyncMessage(
-          recordKind === "draft"
-            ? "Saved to Supabase database"
-            : "Submitted to Supabase database"
-        );
+        const msg = `Supabase save failed: ${error.message}`;
+        setLastSyncMessage(msg);
+        return { ok: false, message: msg };
       }
+
+      setQuestionnaireStatus(recordKind);
+      const msg =
+        recordKind === "draft"
+          ? "Saved to Supabase database"
+          : "Submitted to Supabase database";
+      setLastSyncMessage(msg);
+      return { ok: true, message: msg };
     } catch {
-      setLastSyncMessage("Unexpected error while syncing with Supabase.");
+      const msg = "Unexpected error while syncing with Supabase.";
+      setLastSyncMessage(msg);
+      return { ok: false, message: msg };
     } finally {
       setIsSaving(false);
     }
   };
 
   const saveQuestionnaireDraft = async (next: PreferenceQuestionnaireState) => {
-    await persistPreferencesToSupabase("draft", next);
+    return persistPreferencesToSupabase("draft", next);
   };
 
   const submitQuestionnaire = async (next: PreferenceQuestionnaireState) => {
-    await persistPreferencesToSupabase("submitted", next);
+    return persistPreferencesToSupabase("submitted", next);
   };
 
   const resetQuestionnaire = () => {
@@ -1677,9 +1159,9 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
           academicYear: `${candidate.academicYear} · ${candidate.department}`,
           direction: "Outgoing",
           type: "Roommate Pair",
-          message: `Sent roommate pairing preview request to ${candidate.name}.`,
+          message: `Sent roommate pairing request to ${candidate.name}.`,
           status: "Pending",
-          submittedLabel: "Just now (Preview)",
+          submittedLabel: "Just now",
         },
         ...prev,
       ];
@@ -1705,7 +1187,7 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
   const applicationStatus = {
     term: "Fall 2026 Academic Term",
     stage: applicationSubmitted
-      ? "Preview Submitted (Awaiting Housing Office)"
+      ? "Application Submitted (Awaiting Room Allocation)"
       : "Roommate Selection Open",
     step: applicationSubmitted ? 3 : 2,
     totalSteps: 4,
@@ -1720,11 +1202,19 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
         userId,
         role,
         isAuthenticated: userId !== null,
+        isAuthResolved,
         isSaving,
+        isLoadingStudents,
+        studentsLoadError,
         lastSyncMessage,
         signOut,
+        refreshRealStudents: fetchRealStudentCohort,
         profile,
+        profileSubmitted,
         updateProfile,
+        saveProfileChanges,
+        submitProfile,
+        unlockProfileForEdit,
         preferences,
         updatePreferences,
         questionnaire,

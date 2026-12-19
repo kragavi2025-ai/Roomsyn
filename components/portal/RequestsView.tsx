@@ -11,7 +11,7 @@ export function RequestsView() {
   return (
     <PortalShell
       title="My Requests"
-      subtitle="Manage incoming and outgoing roommate pairing requests (sample UI preview)."
+      subtitle="Manage incoming and outgoing roommate pairing requests."
       actions={
         <Link
           href="/find-roommates"

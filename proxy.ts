@@ -2,13 +2,25 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { getSupabaseConfig } from "@/lib/supabase/env";
 
+const PUBLIC_ROUTES = ["/login"];
+
 /**
- * Next.js 16 Proxy: refreshes Supabase auth session cookies on incoming requests.
- * Safely passes requests through if Supabase public env variables are missing.
+ * Next.js 16 Proxy: refreshes Supabase auth session cookies on incoming requests
+ * and redirects unauthenticated users to /login on protected portal routes.
  */
 export async function proxy(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  const isPublicRoute =
+    PUBLIC_ROUTES.includes(pathname) || pathname.startsWith("/api/");
+
   const config = getSupabaseConfig();
   if (!config) {
+    if (!isPublicRoute) {
+      const loginUrl = request.nextUrl.clone();
+      loginUrl.pathname = "/login";
+      loginUrl.search = "";
+      return NextResponse.redirect(loginUrl);
+    }
     return NextResponse.next({ request });
   }
 
@@ -37,11 +49,24 @@ export async function proxy(request: NextRequest) {
     },
   });
 
+  let user = null;
   try {
     // Triggers token refresh when needed and writes updated cookies via setAll.
-    await supabase.auth.getUser();
+    const { data } = await supabase.auth.getUser();
+    user = data.user;
   } catch {
-    // Allow request to proceed cleanly if Supabase auth endpoint is unreachable.
+    user = null;
+  }
+
+  if (!user && !isPublicRoute) {
+    const loginUrl = request.nextUrl.clone();
+    loginUrl.pathname = "/login";
+    loginUrl.search = "";
+    const redirectResponse = NextResponse.redirect(loginUrl);
+    supabaseResponse.cookies.getAll().forEach((cookie) => {
+      redirectResponse.cookies.set(cookie);
+    });
+    return redirectResponse;
   }
 
   return supabaseResponse;
