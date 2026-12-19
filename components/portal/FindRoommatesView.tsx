@@ -122,31 +122,31 @@ export function FindRoommatesView() {
           <button
             type="button"
             onClick={() => setGroupModalOpen(true)}
-            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-purple-300 bg-purple-50 px-4 py-2 text-xs font-semibold text-purple-900 transition-colors hover:bg-purple-100"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-purple-300 bg-purple-50 px-3 py-1.5 text-xs font-semibold text-purple-900 transition-colors hover:bg-purple-100"
           >
-            <Users className="h-4 w-4 text-purple-700" />
+            <Users className="h-3.5 w-3.5 text-purple-700" />
             <span>Create Roommate Group</span>
           </button>
 
           <Link
             href="/room-application"
-            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-purple-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-purple-800"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-purple-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-purple-800"
           >
             <span>Continue</span>
-            <ArrowRight className="h-4 w-4" />
+            <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         </>
       }
     >
-      <div className="space-y-5">
+      <div className="space-y-3.5">
         {/* Active Group Banner */}
         {group && (
-          <div className="flex flex-col justify-between gap-3 rounded-2xl border border-purple-300 bg-purple-50/80 px-5 py-4 sm:flex-row sm:items-center">
-            <div className="flex items-start gap-3">
-              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-purple-700" />
+          <div className="flex flex-col justify-between gap-2.5 rounded-xl border border-purple-300 bg-purple-50/80 px-4 py-3 sm:flex-row sm:items-center">
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-purple-700" />
               <div>
-                <p className="text-sm font-bold text-purple-950">
-                  Roommate Group Active (Preview): {group.name}
+                <p className="text-xs font-bold text-purple-950 sm:text-sm">
+                  Roommate Group Active: {group.name}
                 </p>
                 <p className="text-xs text-purple-800">
                   {group.memberIds.length + 1} members · Preferred Hall:{" "}
@@ -158,14 +158,14 @@ export function FindRoommatesView() {
             <div className="flex items-center gap-2">
               <Link
                 href="/matches"
-                className="rounded-xl bg-purple-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-purple-800"
+                className="rounded-lg bg-purple-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-purple-800"
               >
                 View Group
               </Link>
               <button
                 type="button"
                 onClick={leaveGroup}
-                className="rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-purple-50"
+                className="rounded-lg border border-purple-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-purple-50"
               >
                 Disband
               </button>
@@ -176,19 +176,19 @@ export function FindRoommatesView() {
         {/* Search & Lifestyle Filter Bar */}
         <section
           aria-label="Roommate Search and Filters"
-          className="rounded-2xl border border-purple-200/75 bg-white p-4 shadow-xs sm:p-5"
+          className="rounded-xl border border-purple-200/75 bg-white p-3.5 shadow-xs sm:p-4"
         >
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
             {/* Search Input */}
             <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search by student name, department, year, or hall..."
                 aria-label="Search roommates"
-                className="min-h-[42px] w-full rounded-xl border border-purple-200 bg-[#faf8ff] py-2 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-purple-600 focus:bg-white focus:outline-none"
+                className="min-h-[38px] w-full rounded-lg border border-purple-200 bg-[#faf8ff] py-1.5 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-purple-600 focus:bg-white focus:outline-none sm:text-sm"
               />
             </div>
 
@@ -197,7 +197,7 @@ export function FindRoommatesView() {
                 type="button"
                 onClick={() => setOnlyFavourites((prev) => !prev)}
                 aria-pressed={onlyFavourites}
-                className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
                   onlyFavourites
                     ? "border-purple-700 bg-purple-700 text-white"
                     : "border-purple-200 bg-white text-slate-700 hover:bg-purple-50"
@@ -214,7 +214,7 @@ export function FindRoommatesView() {
               <button
                 type="button"
                 onClick={resetFilters}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-purple-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-purple-50"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-purple-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-purple-50"
               >
                 <RotateCcw className="h-3.5 w-3.5 text-purple-700" />
                 <span>Reset</span>
@@ -223,7 +223,7 @@ export function FindRoommatesView() {
           </div>
 
           {/* Lifestyle Select Filters */}
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="mt-3 grid grid-cols-2 gap-2.5 xl:grid-cols-4">
             <FilterSelect
               label="Sleep Schedule"
               value={sleepFilter}
@@ -252,22 +252,22 @@ export function FindRoommatesView() {
         </section>
 
         {/* Results Count */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
           <p className="text-xs font-medium text-slate-600">
             Showing{" "}
             <span className="font-bold text-purple-950">
               {filteredCandidates.length}
             </span>{" "}
-            of {candidates.length} sample student profiles
+            of {candidates.length} student profiles
           </p>
-          <span className="text-xs text-slate-500">
-            Sorted by sample compatibility score
+          <span className="text-[11px] text-slate-500">
+            Sorted by compatibility score
           </span>
         </div>
 
         {/* Responsive Roommate Cards Grid */}
         {filteredCandidates.length > 0 ? (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
             {filteredCandidates.map((candidate) => (
               <RoommateCard
                 key={candidate.id}
@@ -279,18 +279,18 @@ export function FindRoommatesView() {
             ))}
           </div>
         ) : (
-          <div className="rounded-2xl border border-purple-200/75 bg-white p-10 text-center">
-            <p className="font-display text-base font-bold text-slate-900">
+          <div className="rounded-xl border border-purple-200/75 bg-white p-6 text-center">
+            <p className="font-display text-sm font-bold text-slate-900">
               No matching student profiles
             </p>
-            <p className="mt-1 text-sm text-slate-600">
+            <p className="mt-1 text-xs text-slate-600">
               Try clearing one or more lifestyle filters or changing your search
               query.
             </p>
             <button
               type="button"
               onClick={resetFilters}
-              className="mt-4 inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-purple-700 px-4 py-2 text-xs font-semibold text-white hover:bg-purple-800"
+              className="mt-3 inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-purple-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-purple-800"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Reset All Filters</span>
@@ -298,28 +298,27 @@ export function FindRoommatesView() {
           </div>
         )}
 
-        {/* Bottom Sticky-Feel Action Footer */}
-        <div className="flex flex-col justify-between gap-3 rounded-2xl border border-purple-200/80 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:px-6">
+        {/* Compact Action Footer */}
+        <div className="flex flex-col justify-between gap-2.5 rounded-xl border border-purple-200/80 bg-white p-3.5 shadow-xs sm:flex-row sm:items-center sm:px-4">
           <p className="text-xs text-slate-600">
-            Ready to proceed with your hostel room selection? Save favourites,
-            optionally create a roommate group, and continue to your Room
-            Application.
+            Shortlist favourites, optionally create a roommate group, and
+            continue to your Room Application.
           </p>
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <button
               type="button"
               onClick={() => setGroupModalOpen(true)}
-              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-purple-300 bg-purple-50 px-4 py-2.5 text-xs font-semibold text-purple-900 transition-colors hover:bg-purple-100 sm:w-auto"
+              className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg border border-purple-300 bg-purple-50 px-3.5 py-1.5 text-xs font-semibold text-purple-900 transition-colors hover:bg-purple-100 sm:w-auto"
             >
-              <Users className="h-4 w-4 text-purple-700" />
+              <Users className="h-3.5 w-3.5 text-purple-700" />
               <span>Create Roommate Group</span>
             </button>
             <Link
               href="/room-application"
-              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-purple-700 px-5 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-purple-800 sm:w-auto"
+              className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg bg-purple-700 px-4 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-purple-800 sm:w-auto"
             >
               <span>Continue</span>
-              <ArrowRight className="h-4 w-4" />
+              <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
         </div>
@@ -486,7 +485,7 @@ function FilterSelect({ label, value, onChange, options }: FilterSelectProps) {
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="mt-1 min-h-[40px] w-full rounded-xl border border-purple-200 bg-[#faf8ff] px-3 py-2 text-xs font-medium text-slate-900 focus:border-purple-600 focus:bg-white focus:outline-none"
+        className="mt-1 min-h-[36px] w-full rounded-lg border border-purple-200 bg-[#faf8ff] px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-purple-600 focus:bg-white focus:outline-none"
       >
         {options.map((opt) => (
           <option key={opt} value={opt}>

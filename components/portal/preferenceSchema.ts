@@ -242,6 +242,115 @@ export function countQuestionnaireProgress(
   };
 }
 
+export interface PreferenceValidationResult {
+  isValid: boolean;
+  errors: string[];
+  fieldErrors: {
+    sleepingTime?: string;
+    additionalDescription?: string;
+    general?: string;
+  };
+}
+
+export function validatePreferenceQuestionnaire(
+  state: PreferenceQuestionnaireState
+): PreferenceValidationResult {
+  const errors: string[] = [];
+  const fieldErrors: PreferenceValidationResult["fieldErrors"] = {};
+
+  const { wakeUpTime, sleepingTime } = state.dailyLifestyle;
+  if (wakeUpTime && sleepingTime && wakeUpTime === sleepingTime) {
+    const msg = "Sleeping time cannot be the same as wake-up time.";
+    errors.push(msg);
+    fieldErrors.sleepingTime = msg;
+  }
+
+  if (state.additionalDescription.length > MAX_DESCRIPTION_LENGTH) {
+    const msg = `Additional description must not exceed ${MAX_DESCRIPTION_LENGTH} characters.`;
+    errors.push(msg);
+    fieldErrors.additionalDescription = msg;
+  }
+
+  const progress = countQuestionnaireProgress(state);
+  if (progress.answered === 0) {
+    const msg =
+      "Please answer at least one lifestyle or accommodation preference before submitting.";
+    errors.push(msg);
+    fieldErrors.general = msg;
+  }
+
+  return {
+    isValid: errors.length === 0,
+    errors,
+    fieldErrors,
+  };
+}
+
+export function getSectionCompletionCounts(
+  state: PreferenceQuestionnaireState
+): Record<number, { answered: number; total: number }> {
+  return {
+    0: {
+      answered: [
+        state.dailyLifestyle.wakeUpTime,
+        state.dailyLifestyle.sleepingTime,
+        state.dailyLifestyle.chronotype,
+        state.dailyLifestyle.dailyRoutine,
+        state.dailyLifestyle.morningAlarmUsage,
+      ].filter((v) => v.trim().length > 0).length,
+      total: 5,
+    },
+    1: {
+      answered: [
+        state.studyHabits.preferredStudyTime,
+        state.studyHabits.studyEnvironment,
+        state.studyHabits.studyLocation,
+        state.studyHabits.headphoneUsage,
+        state.studyHabits.studyCollaboration,
+      ].filter((v) => v.trim().length > 0).length,
+      total: 5,
+    },
+    2: {
+      answered: [
+        state.roomEnvironment.roomVibe,
+        state.roomEnvironment.cleanlinessHabits,
+        state.roomEnvironment.roomOrganization,
+        state.roomEnvironment.sleepingLight,
+        state.roomEnvironment.coolingPreference,
+        state.roomEnvironment.sharingCommonItems,
+      ].filter((v) => v.trim().length > 0).length,
+      total: 6,
+    },
+    3: {
+      answered: [
+        state.socialPreferences.personalityPreference,
+        state.socialPreferences.socialInteraction,
+        state.socialPreferences.personalSpace,
+        state.socialPreferences.visitorComfort,
+        state.socialPreferences.conflictResolution,
+      ].filter((v) => v.trim().length > 0).length,
+      total: 5,
+    },
+    4: {
+      answered:
+        [
+          state.accommodation.preferredHostelBlock,
+          state.accommodation.roomType,
+          state.accommodation.preferredFloor,
+          state.accommodation.bathroomPreference,
+          state.accommodation.acPreference,
+        ].filter((v) => v.trim().length > 0).length +
+        (state.accommodation.preferredFacilities.length > 0 ? 1 : 0) +
+        (state.accommodation.campusLocationPreferences.length > 0 ? 1 : 0),
+      total: 7,
+    },
+    5: {
+      answered: state.additionalDescription.trim().length > 0 ? 1 : 0,
+      total: 1,
+    },
+  };
+}
+
 export function buildSupabasePreferencePayload(
   studentId: string,
   status: "draft" | "submitted",

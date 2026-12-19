@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   BookOpen,
@@ -14,9 +15,9 @@ import {
   FileText,
   Home,
   Info,
+  RotateCcw,
   Save,
   Send,
-  Sparkles,
   Users,
 } from "lucide-react";
 import { PortalShell } from "@/components/portal/PortalShell";
@@ -29,6 +30,8 @@ import {
   ROOM_FACILITY_OPTIONS,
   buildSupabasePreferencePayload,
   countQuestionnaireProgress,
+  getSectionCompletionCounts,
+  validatePreferenceQuestionnaire,
   type PreferenceQuestionnaireState,
 } from "@/components/portal/preferenceSchema";
 import {
@@ -98,7 +101,7 @@ const FORM_STEPS = [
     shortLabel: "Review & Submit",
     title: "Review & Submit Preferences",
     description:
-      "Confirm your structured lifestyle profile, accommodation requests, and optional notes.",
+      "Review all six sections before submitting your structured lifestyle profile, accommodation requests, and optional notes.",
     badge: "Final Review",
     icon: ClipboardList,
   },
@@ -107,25 +110,44 @@ const FORM_STEPS = [
 export function PreferencesView() {
   const {
     profile,
+    isAuthenticated,
+    isSaving,
+    lastSyncMessage,
     questionnaire,
     questionnaireStatus,
     updateQuestionnaire,
     saveQuestionnaireDraft,
     submitQuestionnaire,
+    resetQuestionnaire,
   } = usePortal();
 
   const [currentStep, setCurrentStep] = useState<number>(0);
   const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
+  const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [showPayloadPreview, setShowPayloadPreview] = useState(false);
 
+  const formCardRef = useRef<HTMLDivElement | null>(null);
+
   const progress = countQuestionnaireProgress(questionnaire);
+  const sectionCounts = getSectionCompletionCounts(questionnaire);
+  const liveValidation = validatePreferenceQuestionnaire(questionnaire);
   const currentMeta = FORM_STEPS[currentStep];
   const StepIcon = currentMeta.icon;
+
+  const goToStep = (stepIndex: number) => {
+    setCurrentStep(stepIndex);
+    setValidationErrors([]);
+    formCardRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "nearest",
+    });
+  };
 
   const updateDaily = (
     patch: Partial<PreferenceQuestionnaireState["dailyLifestyle"]>
   ) => {
     setStatusFeedback(null);
+    setValidationErrors([]);
     updateQuestionnaire({
       ...questionnaire,
       dailyLifestyle: { ...questionnaire.dailyLifestyle, ...patch },
@@ -136,6 +158,7 @@ export function PreferencesView() {
     patch: Partial<PreferenceQuestionnaireState["studyHabits"]>
   ) => {
     setStatusFeedback(null);
+    setValidationErrors([]);
     updateQuestionnaire({
       ...questionnaire,
       studyHabits: { ...questionnaire.studyHabits, ...patch },
@@ -146,6 +169,7 @@ export function PreferencesView() {
     patch: Partial<PreferenceQuestionnaireState["roomEnvironment"]>
   ) => {
     setStatusFeedback(null);
+    setValidationErrors([]);
     updateQuestionnaire({
       ...questionnaire,
       roomEnvironment: { ...questionnaire.roomEnvironment, ...patch },
@@ -156,6 +180,7 @@ export function PreferencesView() {
     patch: Partial<PreferenceQuestionnaireState["socialPreferences"]>
   ) => {
     setStatusFeedback(null);
+    setValidationErrors([]);
     updateQuestionnaire({
       ...questionnaire,
       socialPreferences: { ...questionnaire.socialPreferences, ...patch },
@@ -166,6 +191,7 @@ export function PreferencesView() {
     patch: Partial<PreferenceQuestionnaireState["accommodation"]>
   ) => {
     setStatusFeedback(null);
+    setValidationErrors([]);
     updateQuestionnaire({
       ...questionnaire,
       accommodation: { ...questionnaire.accommodation, ...patch },
@@ -196,17 +222,43 @@ export function PreferencesView() {
     });
   };
 
-  const handleSaveDraft = () => {
-    saveQuestionnaireDraft(questionnaire);
+  const handleSaveDraft = async () => {
+    setValidationErrors([]);
+    await saveQuestionnaireDraft(questionnaire);
     setStatusFeedback(
-      "Draft saved in current portal session. (Supabase database sync will be connected in a future phase.)"
+      isAuthenticated
+        ? "Saved to Supabase database"
+        : "Preview mode: Sign in to save permanently to Supabase"
     );
   };
 
-  const handleSubmitPreferences = () => {
-    submitQuestionnaire(questionnaire);
+  const handleReset = () => {
+    resetQuestionnaire();
+    setValidationErrors([]);
     setStatusFeedback(
-      "Preferences submitted for this session preview. Structured lifestyle answers are separated from accommodation requests and human-review notes."
+      "Temporary draft cleared and restored to sample defaults."
+    );
+  };
+
+  const handleSubmitPreferences = async () => {
+    const check = validatePreferenceQuestionnaire(questionnaire);
+    if (!check.isValid) {
+      setValidationErrors(check.errors);
+      setStatusFeedback(null);
+      if (check.fieldErrors.sleepingTime) {
+        setCurrentStep(0);
+      } else if (check.fieldErrors.additionalDescription) {
+        setCurrentStep(5);
+      }
+      return;
+    }
+
+    setValidationErrors([]);
+    await submitQuestionnaire(questionnaire);
+    setStatusFeedback(
+      isAuthenticated
+        ? "Submitted to Supabase database"
+        : "Preview mode: Sign in to save permanently to Supabase"
     );
   };
 
@@ -216,120 +268,178 @@ export function PreferencesView() {
     questionnaire
   );
 
+  const remainingChars =
+    MAX_DESCRIPTION_LENGTH - questionnaire.additionalDescription.length;
+
   return (
     <PortalShell
       title="Hostel Lifestyle & Accommodation Preferences"
-      subtitle="Complete optional lifestyle and room preference sections to build a Supabase-ready roommate & housing profile."
+      subtitle="Complete optional lifestyle and accommodation sections to build your Supabase-ready profile."
       actions={
-        <Link
-          href="/find-roommates"
-          className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-purple-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-purple-800"
-        >
-          <span>Find Roommates</span>
-          <ArrowRight className="h-3.5 w-3.5" />
-        </Link>
+        <>
+          <button
+            type="button"
+            onClick={handleReset}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-purple-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-purple-50"
+          >
+            <RotateCcw className="h-3.5 w-3.5 text-purple-700" />
+            <span>Reset</span>
+          </button>
+          <Link
+            href="/find-roommates"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-purple-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-purple-800"
+          >
+            <span>Find Roommates</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </>
       }
     >
-      <div className="space-y-5">
-        {/* Completion Progress + Section Stepper */}
+      <div ref={formCardRef} className="space-y-3.5 scroll-mt-16">
+        {/* Slim Combined Progress + Stepper Header Card */}
         <section
           aria-label="Form Progress"
-          className="rounded-2xl border border-purple-200/75 bg-white p-4 shadow-xs sm:p-5"
+          className="rounded-xl border border-purple-200/75 bg-white p-3.5 shadow-xs"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-purple-800">
-                  Form Completion
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-purple-800">
+                Step {currentStep + 1}/{FORM_STEPS.length}
+              </span>
+              <span className="text-xs text-slate-500">
+                {progress.answered}/{progress.total} answered (optional)
+              </span>
+              {questionnaireStatus === "draft" && (
+                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-900 ring-1 ring-amber-200">
+                  {isAuthenticated ? "Saved Draft" : "Temporary Draft"}
                 </span>
-                {questionnaireStatus === "draft" && (
-                  <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">
-                    Draft Saved
-                  </span>
-                )}
-                {questionnaireStatus === "submitted" && (
-                  <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 ring-1 ring-emerald-200">
-                    Submitted (Preview)
-                  </span>
-                )}
-              </div>
-              <p className="mt-0.5 text-xs text-slate-500">
-                {progress.answered} of {progress.total} structured preferences
-                answered · Step {currentStep + 1} of {FORM_STEPS.length} (all
-                questions optional)
-              </p>
+              )}
+              {questionnaireStatus === "submitted" && (
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 ring-1 ring-emerald-200">
+                  {isAuthenticated ? "Submitted" : "Submitted (Preview)"}
+                </span>
+              )}
+              {!isAuthenticated && (
+                <Link
+                  href="/login"
+                  className="text-[11px] font-semibold text-purple-700 underline underline-offset-2 hover:text-purple-900"
+                >
+                  Preview mode · Sign in to save
+                </Link>
+              )}
             </div>
 
-            <span className="rounded-full bg-purple-100 px-3 py-1 text-xs font-bold text-purple-900">
-              {progress.percentage}% Complete
+            <span className="rounded-full bg-purple-100 px-2.5 py-0.5 text-xs font-bold text-purple-900">
+              {progress.percentage}%
             </span>
           </div>
 
-          <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-purple-100">
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-purple-100">
             <div
               className="h-full rounded-full bg-gradient-to-r from-purple-600 to-purple-800 transition-all duration-300"
               style={{ width: `${progress.percentage}%` }}
             />
           </div>
 
-          {/* Clickable Step Navigation Tabs */}
-          <div className="mt-4 flex gap-1.5 overflow-x-auto pb-1">
+          <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-0.5">
             {FORM_STEPS.map((step) => {
               const Icon = step.icon;
               const isCurrent = currentStep === step.id;
+              const count = sectionCounts[step.id];
               return (
                 <button
                   key={step.id}
                   type="button"
-                  onClick={() => setCurrentStep(step.id)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-all ${
+                  onClick={() => goToStep(step.id)}
+                  className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-all ${
                     isCurrent
                       ? "border-purple-700 bg-purple-700 text-white shadow-xs"
                       : "border-purple-100 bg-[#faf8ff] text-slate-700 hover:border-purple-200 hover:bg-purple-50"
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="h-3 w-3 shrink-0" />
                   <span>
                     {step.id < 6 ? `${step.id + 1}. ` : ""}
                     {step.shortLabel}
                   </span>
+                  {count && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                        isCurrent
+                          ? "bg-white/20 text-white"
+                          : "bg-purple-100 text-purple-800"
+                      }`}
+                    >
+                      {count.answered}/{count.total}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
         </section>
 
-        {/* Status Toast / Feedback Banner */}
-        {statusFeedback && (
+        {/* Validation Error Alert */}
+        {validationErrors.length > 0 && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-900"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+            <div>
+              <p className="font-bold">
+                Please fix the following before submitting:
+              </p>
+              <ul className="mt-0.5 list-disc space-y-0.5 pl-4">
+                {validationErrors.map((err) => (
+                  <li key={err}>{err}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
+
+        {/* Status Feedback Banner */}
+        {(lastSyncMessage || statusFeedback) && (
           <div
             role="status"
-            className="flex items-start gap-2.5 rounded-2xl border border-purple-300 bg-purple-50 px-4 py-3.5 text-xs font-medium text-purple-950"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-300 bg-purple-50 px-3.5 py-2.5 text-xs font-medium text-purple-950"
           >
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-purple-700" />
-            <p>{statusFeedback}</p>
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-purple-700" />
+              <p>{lastSyncMessage || statusFeedback}</p>
+            </div>
+            {!isAuthenticated && (
+              <Link
+                href="/login"
+                className="font-semibold text-purple-800 underline underline-offset-2 hover:text-purple-950"
+              >
+                Sign In
+              </Link>
+            )}
           </div>
         )}
 
         {/* Active Section Form Card */}
-        <section className="rounded-2xl border border-purple-200/75 bg-white p-5 shadow-xs sm:p-7">
-          {/* Section Header */}
-          <div className="flex flex-col justify-between gap-3 border-b border-purple-100 pb-4 sm:flex-row sm:items-start">
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-purple-100 text-purple-700">
-                <StepIcon className="h-5 w-5" />
+        <section className="rounded-xl border border-purple-200/75 bg-white p-4 shadow-xs sm:p-5">
+          {/* Compact Section Header */}
+          <div className="flex flex-col justify-between gap-2 border-b border-purple-100 pb-3 sm:flex-row sm:items-center">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-purple-100 text-purple-700">
+                <StepIcon className="h-4 w-4" />
               </div>
               <div>
-                <h2 className="font-display text-lg font-bold text-slate-950">
+                <h2 className="font-display text-sm font-bold text-slate-950 sm:text-base">
                   {currentMeta.title}
                 </h2>
-                <p className="mt-0.5 text-xs leading-relaxed text-slate-600 sm:text-sm">
+                <p className="text-xs leading-snug text-slate-600">
                   {currentMeta.description}
                 </p>
               </div>
             </div>
 
             <span
-              className={`inline-flex shrink-0 items-center self-start rounded-full px-3 py-1 text-[11px] font-semibold ${
+              className={`inline-flex shrink-0 items-center self-start rounded-full px-2.5 py-0.5 text-[11px] font-semibold sm:self-center ${
                 currentStep === 4
                   ? "border border-indigo-200 bg-indigo-50 text-indigo-900"
                   : currentStep === 5
@@ -342,11 +452,11 @@ export function PreferencesView() {
           </div>
 
           {/* Step Body */}
-          <div className="mt-6 space-y-6">
+          <div className="mt-4 space-y-4">
             {/* SECTION 1: DAILY LIFESTYLE */}
             {currentStep === 0 && (
               <>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <TimeField
                     id="wake-up-time"
                     label="Usual wake-up time"
@@ -359,22 +469,43 @@ export function PreferencesView() {
                     label="Usual sleeping time"
                     hint="Typical bedtime on class days"
                     value={questionnaire.dailyLifestyle.sleepingTime}
+                    error={liveValidation.fieldErrors.sleepingTime}
                     onChange={(val) => updateDaily({ sleepingTime: val })}
                   />
                 </div>
 
-                <RadioOptionGroup
-                  name="chronotype"
-                  label="Early bird or night owl"
-                  options={["Early bird", "Night owl", "Flexible"]}
-                  value={questionnaire.dailyLifestyle.chronotype}
-                  onChange={(val) =>
-                    updateDaily({
-                      chronotype:
-                        val as PreferenceQuestionnaireState["dailyLifestyle"]["chronotype"],
-                    })
-                  }
-                />
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <RadioOptionGroup
+                    name="chronotype"
+                    label="Early bird or night owl"
+                    options={["Early bird", "Night owl", "Flexible"]}
+                    value={questionnaire.dailyLifestyle.chronotype}
+                    onChange={(val) =>
+                      updateDaily({
+                        chronotype:
+                          val as PreferenceQuestionnaireState["dailyLifestyle"]["chronotype"],
+                      })
+                    }
+                  />
+
+                  <SelectField
+                    id="morning-alarm-usage"
+                    label="Morning alarm usage"
+                    value={questionnaire.dailyLifestyle.morningAlarmUsage}
+                    options={[
+                      "Single gentle alarm",
+                      "Multiple snoozes",
+                      "Vibration / silent alarm",
+                      "No alarm needed",
+                    ]}
+                    onChange={(val) =>
+                      updateDaily({
+                        morningAlarmUsage:
+                          val as PreferenceQuestionnaireState["dailyLifestyle"]["morningAlarmUsage"],
+                      })
+                    }
+                  />
+                </div>
 
                 <RadioOptionGroup
                   name="daily-routine"
@@ -392,85 +523,71 @@ export function PreferencesView() {
                     })
                   }
                 />
-
-                <SelectField
-                  id="morning-alarm-usage"
-                  label="Morning alarm usage"
-                  value={questionnaire.dailyLifestyle.morningAlarmUsage}
-                  options={[
-                    "Single gentle alarm",
-                    "Multiple snoozes",
-                    "Vibration / silent alarm",
-                    "No alarm needed",
-                  ]}
-                  onChange={(val) =>
-                    updateDaily({
-                      morningAlarmUsage:
-                        val as PreferenceQuestionnaireState["dailyLifestyle"]["morningAlarmUsage"],
-                    })
-                  }
-                />
               </>
             )}
 
             {/* SECTION 2: STUDY HABITS */}
             {currentStep === 1 && (
               <>
-                <RadioOptionGroup
-                  name="preferred-study-time"
-                  label="Preferred study time"
-                  options={["Morning", "Afternoon", "Evening", "Late Night"]}
-                  value={questionnaire.studyHabits.preferredStudyTime}
-                  onChange={(val) =>
-                    updateStudy({
-                      preferredStudyTime:
-                        val as PreferenceQuestionnaireState["studyHabits"]["preferredStudyTime"],
-                    })
-                  }
-                />
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <RadioOptionGroup
+                    name="preferred-study-time"
+                    label="Preferred study time"
+                    options={["Morning", "Afternoon", "Evening", "Late Night"]}
+                    value={questionnaire.studyHabits.preferredStudyTime}
+                    onChange={(val) =>
+                      updateStudy({
+                        preferredStudyTime:
+                          val as PreferenceQuestionnaireState["studyHabits"]["preferredStudyTime"],
+                      })
+                    }
+                  />
 
-                <RadioOptionGroup
-                  name="study-environment"
-                  label="Study environment"
-                  options={["Complete silence", "Low noise", "Music allowed"]}
-                  value={questionnaire.studyHabits.studyEnvironment}
-                  onChange={(val) =>
-                    updateStudy({
-                      studyEnvironment:
-                        val as PreferenceQuestionnaireState["studyHabits"]["studyEnvironment"],
-                    })
-                  }
-                />
+                  <RadioOptionGroup
+                    name="study-environment"
+                    label="Study environment"
+                    options={["Complete silence", "Low noise", "Music allowed"]}
+                    value={questionnaire.studyHabits.studyEnvironment}
+                    onChange={(val) =>
+                      updateStudy({
+                        studyEnvironment:
+                          val as PreferenceQuestionnaireState["studyHabits"]["studyEnvironment"],
+                      })
+                    }
+                  />
+                </div>
 
-                <RadioOptionGroup
-                  name="study-location"
-                  label="Study location"
-                  options={["Room", "Library", "Both"]}
-                  value={questionnaire.studyHabits.studyLocation}
-                  onChange={(val) =>
-                    updateStudy({
-                      studyLocation:
-                        val as PreferenceQuestionnaireState["studyHabits"]["studyLocation"],
-                    })
-                  }
-                />
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <RadioOptionGroup
+                    name="study-location"
+                    label="Study location"
+                    options={["Room", "Library", "Both"]}
+                    value={questionnaire.studyHabits.studyLocation}
+                    onChange={(val) =>
+                      updateStudy({
+                        studyLocation:
+                          val as PreferenceQuestionnaireState["studyHabits"]["studyLocation"],
+                      })
+                    }
+                  />
 
-                <SelectField
-                  id="headphone-usage"
-                  label="Headphone usage"
-                  value={questionnaire.studyHabits.headphoneUsage}
-                  options={[
-                    "Always uses headphones",
-                    "Usually uses headphones",
-                    "Prefers speakers when alone",
-                  ]}
-                  onChange={(val) =>
-                    updateStudy({
-                      headphoneUsage:
-                        val as PreferenceQuestionnaireState["studyHabits"]["headphoneUsage"],
-                    })
-                  }
-                />
+                  <SelectField
+                    id="headphone-usage"
+                    label="Headphone usage"
+                    value={questionnaire.studyHabits.headphoneUsage}
+                    options={[
+                      "Always uses headphones",
+                      "Usually uses headphones",
+                      "Prefers speakers when alone",
+                    ]}
+                    onChange={(val) =>
+                      updateStudy({
+                        headphoneUsage:
+                          val as PreferenceQuestionnaireState["studyHabits"]["headphoneUsage"],
+                      })
+                    }
+                  />
+                </div>
 
                 <RadioOptionGroup
                   name="study-collaboration"
@@ -490,135 +607,143 @@ export function PreferencesView() {
             {/* SECTION 3: ROOM ENVIRONMENT */}
             {currentStep === 2 && (
               <>
-                <RadioOptionGroup
-                  name="room-vibe"
-                  label="Quiet or lively room preference"
-                  options={["Quiet room", "Balanced", "Lively room"]}
-                  value={questionnaire.roomEnvironment.roomVibe}
-                  onChange={(val) =>
-                    updateRoom({
-                      roomVibe:
-                        val as PreferenceQuestionnaireState["roomEnvironment"]["roomVibe"],
-                    })
-                  }
-                />
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <RadioOptionGroup
+                    name="room-vibe"
+                    label="Quiet or lively room preference"
+                    options={["Quiet room", "Balanced", "Lively room"]}
+                    value={questionnaire.roomEnvironment.roomVibe}
+                    onChange={(val) =>
+                      updateRoom({
+                        roomVibe:
+                          val as PreferenceQuestionnaireState["roomEnvironment"]["roomVibe"],
+                      })
+                    }
+                  />
 
-                <RadioOptionGroup
-                  name="cleanliness-habits"
-                  label="Cleanliness habits"
-                  options={["Very Neat", "Organized", "Relaxed"]}
-                  value={questionnaire.roomEnvironment.cleanlinessHabits}
-                  onChange={(val) =>
-                    updateRoom({
-                      cleanlinessHabits:
-                        val as PreferenceQuestionnaireState["roomEnvironment"]["cleanlinessHabits"],
-                    })
-                  }
-                />
+                  <RadioOptionGroup
+                    name="cleanliness-habits"
+                    label="Cleanliness habits"
+                    options={["Very Neat", "Organized", "Relaxed"]}
+                    value={questionnaire.roomEnvironment.cleanlinessHabits}
+                    onChange={(val) =>
+                      updateRoom({
+                        cleanlinessHabits:
+                          val as PreferenceQuestionnaireState["roomEnvironment"]["cleanlinessHabits"],
+                      })
+                    }
+                  />
+                </div>
 
-                <SelectField
-                  id="room-organization"
-                  label="Room organization preference"
-                  value={questionnaire.roomEnvironment.roomOrganization}
-                  options={[
-                    "Everything in its place",
-                    "Tidy shared areas",
-                    "Minimalist / casual",
-                  ]}
-                  onChange={(val) =>
-                    updateRoom({
-                      roomOrganization:
-                        val as PreferenceQuestionnaireState["roomEnvironment"]["roomOrganization"],
-                    })
-                  }
-                />
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <SelectField
+                    id="room-organization"
+                    label="Room organization preference"
+                    value={questionnaire.roomEnvironment.roomOrganization}
+                    options={[
+                      "Everything in its place",
+                      "Tidy shared areas",
+                      "Minimalist / casual",
+                    ]}
+                    onChange={(val) =>
+                      updateRoom({
+                        roomOrganization:
+                          val as PreferenceQuestionnaireState["roomEnvironment"]["roomOrganization"],
+                      })
+                    }
+                  />
 
-                <RadioOptionGroup
-                  name="sleeping-light"
-                  label="Sleeping light preference"
-                  options={["Lights off", "Dim light", "No preference"]}
-                  value={questionnaire.roomEnvironment.sleepingLight}
-                  onChange={(val) =>
-                    updateRoom({
-                      sleepingLight:
-                        val as PreferenceQuestionnaireState["roomEnvironment"]["sleepingLight"],
-                    })
-                  }
-                />
+                  <SelectField
+                    id="sharing-common-items"
+                    label="Sharing common items preference"
+                    value={questionnaire.roomEnvironment.sharingCommonItems}
+                    options={[
+                      "Happy to share essentials",
+                      "Ask before borrowing",
+                      "Prefer keeping items separate",
+                    ]}
+                    onChange={(val) =>
+                      updateRoom({
+                        sharingCommonItems:
+                          val as PreferenceQuestionnaireState["roomEnvironment"]["sharingCommonItems"],
+                      })
+                    }
+                  />
+                </div>
 
-                <RadioOptionGroup
-                  name="cooling-preference"
-                  label="AC or fan preference"
-                  options={[
-                    "AC preferred",
-                    "Ceiling fan preferred",
-                    "Moderate / both",
-                  ]}
-                  value={questionnaire.roomEnvironment.coolingPreference}
-                  onChange={(val) =>
-                    updateRoom({
-                      coolingPreference:
-                        val as PreferenceQuestionnaireState["roomEnvironment"]["coolingPreference"],
-                    })
-                  }
-                />
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <RadioOptionGroup
+                    name="sleeping-light"
+                    label="Sleeping light preference"
+                    options={["Lights off", "Dim light", "No preference"]}
+                    value={questionnaire.roomEnvironment.sleepingLight}
+                    onChange={(val) =>
+                      updateRoom({
+                        sleepingLight:
+                          val as PreferenceQuestionnaireState["roomEnvironment"]["sleepingLight"],
+                      })
+                    }
+                  />
 
-                <SelectField
-                  id="sharing-common-items"
-                  label="Sharing common items preference"
-                  value={questionnaire.roomEnvironment.sharingCommonItems}
-                  options={[
-                    "Happy to share essentials",
-                    "Ask before borrowing",
-                    "Prefer keeping items separate",
-                  ]}
-                  onChange={(val) =>
-                    updateRoom({
-                      sharingCommonItems:
-                        val as PreferenceQuestionnaireState["roomEnvironment"]["sharingCommonItems"],
-                    })
-                  }
-                />
+                  <RadioOptionGroup
+                    name="cooling-preference"
+                    label="AC or fan preference"
+                    options={[
+                      "AC preferred",
+                      "Ceiling fan preferred",
+                      "Moderate / both",
+                    ]}
+                    value={questionnaire.roomEnvironment.coolingPreference}
+                    onChange={(val) =>
+                      updateRoom({
+                        coolingPreference:
+                          val as PreferenceQuestionnaireState["roomEnvironment"]["coolingPreference"],
+                      })
+                    }
+                  />
+                </div>
               </>
             )}
 
             {/* SECTION 4: SOCIAL PREFERENCES */}
             {currentStep === 3 && (
               <>
-                <RadioOptionGroup
-                  name="personality-preference"
-                  label="Personality preference"
-                  options={[
-                    "Introvert",
-                    "Extrovert",
-                    "Ambivert",
-                    "No preference",
-                  ]}
-                  value={questionnaire.socialPreferences.personalityPreference}
-                  onChange={(val) =>
-                    updateSocial({
-                      personalityPreference:
-                        val as PreferenceQuestionnaireState["socialPreferences"]["personalityPreference"],
-                    })
-                  }
-                />
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <RadioOptionGroup
+                    name="personality-preference"
+                    label="Personality preference"
+                    options={[
+                      "Introvert",
+                      "Extrovert",
+                      "Ambivert",
+                      "No preference",
+                    ]}
+                    value={questionnaire.socialPreferences.personalityPreference}
+                    onChange={(val) =>
+                      updateSocial({
+                        personalityPreference:
+                          val as PreferenceQuestionnaireState["socialPreferences"]["personalityPreference"],
+                      })
+                    }
+                  />
 
-                <RadioOptionGroup
-                  name="social-interaction"
-                  label="Social interaction preference"
-                  options={[
-                    "Quiet & Independent",
-                    "Moderately Social",
-                    "Social & Outgoing",
-                  ]}
-                  value={questionnaire.socialPreferences.socialInteraction}
-                  onChange={(val) =>
-                    updateSocial({
-                      socialInteraction:
-                        val as PreferenceQuestionnaireState["socialPreferences"]["socialInteraction"],
-                    })
-                  }
-                />
+                  <RadioOptionGroup
+                    name="social-interaction"
+                    label="Social interaction preference"
+                    options={[
+                      "Quiet & Independent",
+                      "Moderately Social",
+                      "Social & Outgoing",
+                    ]}
+                    value={questionnaire.socialPreferences.socialInteraction}
+                    onChange={(val) =>
+                      updateSocial({
+                        socialInteraction:
+                          val as PreferenceQuestionnaireState["socialPreferences"]["socialInteraction"],
+                      })
+                    }
+                  />
+                </div>
 
                 <RadioOptionGroup
                   name="personal-space"
@@ -637,60 +762,59 @@ export function PreferencesView() {
                   }
                 />
 
-                <SelectField
-                  id="visitor-comfort"
-                  label="Comfort with visitors, subject to hostel rules"
-                  value={questionnaire.socialPreferences.visitorComfort}
-                  options={[
-                    "Prefer no room visitors",
-                    "Occasional daytime visitors (within hostel rules)",
-                    "Visitors welcome (within hostel rules)",
-                  ]}
-                  onChange={(val) =>
-                    updateSocial({
-                      visitorComfort:
-                        val as PreferenceQuestionnaireState["socialPreferences"]["visitorComfort"],
-                    })
-                  }
-                />
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <SelectField
+                    id="visitor-comfort"
+                    label="Comfort with visitors, subject to hostel rules"
+                    value={questionnaire.socialPreferences.visitorComfort}
+                    options={[
+                      "Prefer no room visitors",
+                      "Occasional daytime visitors (within hostel rules)",
+                      "Visitors welcome (within hostel rules)",
+                    ]}
+                    onChange={(val) =>
+                      updateSocial({
+                        visitorComfort:
+                          val as PreferenceQuestionnaireState["socialPreferences"]["visitorComfort"],
+                      })
+                    }
+                  />
 
-                <SelectField
-                  id="conflict-resolution"
-                  label="Preferred conflict-resolution approach"
-                  value={questionnaire.socialPreferences.conflictResolution}
-                  options={[
-                    "Direct & calm conversation",
-                    "Written / polite check-in",
-                    "Mediated with residence advisor if needed",
-                  ]}
-                  onChange={(val) =>
-                    updateSocial({
-                      conflictResolution:
-                        val as PreferenceQuestionnaireState["socialPreferences"]["conflictResolution"],
-                    })
-                  }
-                />
+                  <SelectField
+                    id="conflict-resolution"
+                    label="Preferred conflict-resolution approach"
+                    value={questionnaire.socialPreferences.conflictResolution}
+                    options={[
+                      "Direct & calm conversation",
+                      "Written / polite check-in",
+                      "Mediated with residence advisor if needed",
+                    ]}
+                    onChange={(val) =>
+                      updateSocial({
+                        conflictResolution:
+                          val as PreferenceQuestionnaireState["socialPreferences"]["conflictResolution"],
+                      })
+                    }
+                  />
+                </div>
               </>
             )}
 
             {/* SECTION 5: HOSTEL ACCOMMODATION PREFERENCES */}
             {currentStep === 4 && (
               <>
-                <div className="flex items-start gap-2.5 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 text-xs leading-relaxed text-indigo-950">
-                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-indigo-700" />
-                  <div>
-                    <p className="font-bold">
-                      Separate from Roommate Compatibility
-                    </p>
-                    <p className="mt-0.5">
-                      These selections specify your physical hostel building,
-                      room configuration, and campus facilities for housing
-                      allocation—not roommate personality matching.
-                    </p>
-                  </div>
+                <div className="flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-xs text-indigo-950">
+                  <Info className="h-4 w-4 shrink-0 text-indigo-700" />
+                  <p>
+                    <span className="font-bold">
+                      Separate from Roommate Compatibility:
+                    </span>{" "}
+                    Specifies physical hall, room type, and facilities for
+                    housing allocation.
+                  </p>
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <SelectField
                     id="preferred-hostel-block"
                     label="Preferred hostel or hostel block"
@@ -725,7 +849,7 @@ export function PreferencesView() {
                   }
                 />
 
-                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <RadioOptionGroup
                     name="bathroom-preference"
                     label="Bathroom preference"
@@ -776,29 +900,22 @@ export function PreferencesView() {
             {/* SECTION 6: ADDITIONAL REQUIREMENTS AND DESCRIPTION */}
             {currentStep === 5 && (
               <>
-                <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/75 p-4 text-xs leading-relaxed text-amber-950">
-                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-                  <div>
-                    <p className="font-bold">
-                      Human Review Only · Optional Free Text
-                    </p>
-                    <p className="mt-0.5">
-                      This description is stored separately from structured ML
-                      compatibility data so housing coordinators can review
-                      special requests without treating unverified text as ML
-                      scoring inputs.
-                    </p>
-                  </div>
+                <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/75 px-3 py-2 text-xs text-amber-950">
+                  <Info className="h-4 w-4 shrink-0 text-amber-700" />
+                  <p>
+                    <span className="font-bold">Human Review Only:</span> Stored
+                    separately from structured ML compatibility data.
+                  </p>
                 </div>
 
-                <div className="rounded-2xl border border-purple-200/80 bg-[#faf8ff] p-5">
+                <div className="rounded-xl border border-purple-200/80 bg-[#faf8ff] p-4">
                   <label
                     htmlFor="additional-description"
-                    className="block font-display text-base font-bold text-slate-950"
+                    className="block font-display text-sm font-bold text-slate-950"
                   >
                     Anything else we should know?
                   </label>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-600 sm:text-sm">
+                  <p className="mt-0.5 text-xs leading-snug text-slate-600">
                     Tell us about any additional preferences, special requests,
                     room requirements or facilities that would make your hostel
                     experience more comfortable.
@@ -806,34 +923,39 @@ export function PreferencesView() {
 
                   <textarea
                     id="additional-description"
-                    rows={6}
+                    rows={5}
                     maxLength={MAX_DESCRIPTION_LENGTH}
                     value={questionnaire.additionalDescription}
                     onChange={(e) => {
                       setStatusFeedback(null);
+                      setValidationErrors([]);
                       updateQuestionnaire({
                         ...questionnaire,
-                        additionalDescription: e.target.value,
+                        additionalDescription: e.target.value.slice(
+                          0,
+                          MAX_DESCRIPTION_LENGTH
+                        ),
                       });
                     }}
                     placeholder="Example: I prefer a roommate who maintains cleanliness, respects personal space and follows a regular sleep schedule. I would also prefer a room near the study area..."
-                    className="mt-3 w-full rounded-xl border border-purple-200 bg-white p-4 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-purple-600 focus:outline-none focus:ring-2 focus:ring-purple-600/15"
+                    className="mt-2.5 w-full rounded-lg border border-purple-200 bg-white p-3 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-purple-600 focus:outline-none focus:ring-2 focus:ring-purple-600/15 sm:text-sm"
                   />
 
-                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="text-slate-500">
-                      Optional · Mention anything not covered in previous
-                      sections
+                      Optional · Not treated as verified ML data
                     </span>
                     <span
+                      aria-live="polite"
                       className={`font-mono font-semibold ${
-                        questionnaire.additionalDescription.length >= 900
+                        remainingChars <= 100
                           ? "text-purple-800"
                           : "text-slate-600"
                       }`}
                     >
                       {questionnaire.additionalDescription.length} /{" "}
-                      {MAX_DESCRIPTION_LENGTH} characters
+                      {MAX_DESCRIPTION_LENGTH} characters ({remainingChars}{" "}
+                      remaining)
                     </span>
                   </div>
                 </div>
@@ -842,16 +964,15 @@ export function PreferencesView() {
 
             {/* STEP 7: REVIEW SUMMARY BEFORE SUBMISSION */}
             {currentStep === 6 && (
-              <div className="space-y-6">
-                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                  {/* Structured ML Preferences Summary */}
+              <div className="space-y-3.5">
+                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
                   <SummaryCard
-                    title="Structured Lifestyle Preferences (ML Compatibility)"
-                    badge="Sections 1–4"
-                    onEdit={() => setCurrentStep(0)}
+                    title="Section 1: Daily Lifestyle"
+                    badge="ML Compatibility"
+                    onEdit={() => goToStep(0)}
                     items={[
                       {
-                        label: "Wake / Sleep",
+                        label: "Wake-up / Sleeping Time",
                         value: `${
                           questionnaire.dailyLifestyle.wakeUpTime || "Not set"
                         } – ${
@@ -859,13 +980,16 @@ export function PreferencesView() {
                         }`,
                       },
                       {
-                        label: "Chronotype & Routine",
-                        value: [
-                          questionnaire.dailyLifestyle.chronotype,
-                          questionnaire.dailyLifestyle.dailyRoutine,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ") || "Not specified",
+                        label: "Chronotype",
+                        value:
+                          questionnaire.dailyLifestyle.chronotype ||
+                          "Not specified",
+                      },
+                      {
+                        label: "Daily Routine",
+                        value:
+                          questionnaire.dailyLifestyle.dailyRoutine ||
+                          "Not specified",
                       },
                       {
                         label: "Morning Alarm",
@@ -873,122 +997,190 @@ export function PreferencesView() {
                           questionnaire.dailyLifestyle.morningAlarmUsage ||
                           "Not specified",
                       },
+                    ]}
+                  />
+
+                  <SummaryCard
+                    title="Section 2: Study Habits"
+                    badge="ML Compatibility"
+                    onEdit={() => goToStep(1)}
+                    items={[
                       {
-                        label: "Study Schedule & Noise",
-                        value: [
-                          questionnaire.studyHabits.preferredStudyTime,
-                          questionnaire.studyHabits.studyEnvironment,
-                          questionnaire.studyHabits.studyLocation,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ") || "Not specified",
+                        label: "Preferred Study Time",
+                        value:
+                          questionnaire.studyHabits.preferredStudyTime ||
+                          "Not specified",
                       },
                       {
-                        label: "Headphones & Style",
-                        value: [
-                          questionnaire.studyHabits.headphoneUsage,
-                          questionnaire.studyHabits.studyCollaboration,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ") || "Not specified",
+                        label: "Study Environment",
+                        value:
+                          questionnaire.studyHabits.studyEnvironment ||
+                          "Not specified",
                       },
                       {
-                        label: "Room Vibe & Cleanliness",
-                        value: [
-                          questionnaire.roomEnvironment.roomVibe,
-                          questionnaire.roomEnvironment.cleanlinessHabits,
-                          questionnaire.roomEnvironment.roomOrganization,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ") || "Not specified",
+                        label: "Study Location",
+                        value:
+                          questionnaire.studyHabits.studyLocation ||
+                          "Not specified",
                       },
                       {
-                        label: "Lights, Cooling & Sharing",
-                        value: [
-                          questionnaire.roomEnvironment.sleepingLight,
-                          questionnaire.roomEnvironment.coolingPreference,
-                          questionnaire.roomEnvironment.sharingCommonItems,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ") || "Not specified",
-                      },
-                      {
-                        label: "Social & Conflict Style",
-                        value: [
-                          questionnaire.socialPreferences.personalityPreference,
-                          questionnaire.socialPreferences.socialInteraction,
-                          questionnaire.socialPreferences.personalSpace,
-                          questionnaire.socialPreferences.conflictResolution,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ") || "Not specified",
+                        label: "Headphones & Collaboration",
+                        value:
+                          [
+                            questionnaire.studyHabits.headphoneUsage,
+                            questionnaire.studyHabits.studyCollaboration,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ") || "Not specified",
                       },
                     ]}
                   />
 
-                  {/* Accommodation & Notes Summary */}
-                  <div className="space-y-4">
-                    <SummaryCard
-                      title="Hostel Accommodation Preferences (Allocation)"
-                      badge="Section 5"
-                      onEdit={() => setCurrentStep(4)}
-                      items={[
-                        {
-                          label: "Preferred Hall / Block",
-                          value:
-                            questionnaire.accommodation.preferredHostelBlock ||
-                            "Not specified",
-                        },
-                        {
-                          label: "Room & Floor",
-                          value: [
+                  <SummaryCard
+                    title="Section 3: Room Environment"
+                    badge="ML Compatibility"
+                    onEdit={() => goToStep(2)}
+                    items={[
+                      {
+                        label: "Room Vibe",
+                        value:
+                          questionnaire.roomEnvironment.roomVibe ||
+                          "Not specified",
+                      },
+                      {
+                        label: "Cleanliness & Organization",
+                        value:
+                          [
+                            questionnaire.roomEnvironment.cleanlinessHabits,
+                            questionnaire.roomEnvironment.roomOrganization,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ") || "Not specified",
+                      },
+                      {
+                        label: "Sleeping Light & Cooling",
+                        value:
+                          [
+                            questionnaire.roomEnvironment.sleepingLight,
+                            questionnaire.roomEnvironment.coolingPreference,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ") || "Not specified",
+                      },
+                      {
+                        label: "Sharing Common Items",
+                        value:
+                          questionnaire.roomEnvironment.sharingCommonItems ||
+                          "Not specified",
+                      },
+                    ]}
+                  />
+
+                  <SummaryCard
+                    title="Section 4: Social Preferences"
+                    badge="ML Compatibility"
+                    onEdit={() => goToStep(3)}
+                    items={[
+                      {
+                        label: "Personality Preference",
+                        value:
+                          questionnaire.socialPreferences
+                            .personalityPreference || "Not specified",
+                      },
+                      {
+                        label: "Social Interaction",
+                        value:
+                          questionnaire.socialPreferences.socialInteraction ||
+                          "Not specified",
+                      },
+                      {
+                        label: "Personal Space",
+                        value:
+                          questionnaire.socialPreferences.personalSpace ||
+                          "Not specified",
+                      },
+                      {
+                        label: "Visitors & Conflict Resolution",
+                        value:
+                          [
+                            questionnaire.socialPreferences.visitorComfort,
+                            questionnaire.socialPreferences.conflictResolution,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ") || "Not specified",
+                      },
+                    ]}
+                  />
+
+                  <SummaryCard
+                    title="Section 5: Hostel Accommodation"
+                    badge="Allocation Only"
+                    onEdit={() => goToStep(4)}
+                    items={[
+                      {
+                        label: "Preferred Hall / Block",
+                        value:
+                          questionnaire.accommodation.preferredHostelBlock ||
+                          "Not specified",
+                      },
+                      {
+                        label: "Room Type & Floor",
+                        value:
+                          [
                             questionnaire.accommodation.roomType,
                             questionnaire.accommodation.preferredFloor,
                           ]
                             .filter(Boolean)
                             .join(" · ") || "Not specified",
-                        },
-                        {
-                          label: "Bathroom & Climate",
-                          value: [
+                      },
+                      {
+                        label: "Bathroom & Climate",
+                        value:
+                          [
                             questionnaire.accommodation.bathroomPreference,
                             questionnaire.accommodation.acPreference,
                           ]
                             .filter(Boolean)
                             .join(" · ") || "Not specified",
-                        },
-                        {
-                          label: "Room Facilities",
-                          value:
-                            questionnaire.accommodation.preferredFacilities
-                              .length > 0
-                              ? questionnaire.accommodation.preferredFacilities.join(
-                                  ", "
-                                )
-                              : "None selected",
-                        },
-                        {
-                          label: "Campus Proximity",
-                          value:
-                            questionnaire.accommodation
-                              .campusLocationPreferences.length > 0
-                              ? questionnaire.accommodation.campusLocationPreferences.join(
-                                  ", "
-                                )
-                              : "None selected",
-                        },
-                      ]}
-                    />
+                      },
+                      {
+                        label: "Room Facilities",
+                        value:
+                          questionnaire.accommodation.preferredFacilities
+                            .length > 0
+                            ? questionnaire.accommodation.preferredFacilities.join(
+                                ", "
+                              )
+                            : "None selected",
+                      },
+                      {
+                        label: "Campus Proximity",
+                        value:
+                          questionnaire.accommodation.campusLocationPreferences
+                            .length > 0
+                            ? questionnaire.accommodation.campusLocationPreferences.join(
+                                ", "
+                              )
+                            : "None selected",
+                      },
+                    ]}
+                  />
 
-                    <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4">
+                  <div className="flex flex-col justify-between rounded-xl border border-amber-200 bg-amber-50/50 p-3.5">
+                    <div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-amber-950">
-                          Additional Notes (Human Review Only)
-                        </span>
+                        <div>
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800">
+                            Human Review Only
+                          </span>
+                          <h3 className="font-display text-xs font-bold text-slate-950">
+                            Section 6: Additional Requirements
+                          </h3>
+                        </div>
                         <button
                           type="button"
-                          onClick={() => setCurrentStep(5)}
-                          className="text-xs font-semibold text-purple-700 hover:text-purple-900"
+                          onClick={() => goToStep(5)}
+                          className="rounded-lg border border-amber-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-purple-800 hover:bg-purple-50"
                         >
                           Edit
                         </button>
@@ -1002,23 +1194,23 @@ export function PreferencesView() {
                 </div>
 
                 {/* Collapsible Supabase-Ready Payload Inspector */}
-                <div className="rounded-2xl border border-purple-200 bg-[#faf8ff] p-4">
+                <div className="rounded-xl border border-purple-200 bg-[#faf8ff] p-3">
                   <button
                     type="button"
                     onClick={() => setShowPayloadPreview((v) => !v)}
                     className="flex w-full items-center justify-between text-xs font-semibold text-purple-900"
                   >
                     <span className="inline-flex items-center gap-2">
-                      <Code2 className="h-4 w-4 text-purple-700" />
+                      <Code2 className="h-3.5 w-3.5 text-purple-700" />
                       <span>
-                        Supabase & ML Data Separation Preview (JSON)
+                        Supabase &amp; ML Data Separation Preview (JSON)
                       </span>
                     </span>
                     <span>{showPayloadPreview ? "Hide" : "Inspect"}</span>
                   </button>
 
                   {showPayloadPreview && (
-                    <pre className="mt-3 max-h-72 overflow-auto rounded-xl bg-slate-950 p-4 font-mono text-[11px] leading-relaxed text-purple-100">
+                    <pre className="mt-2.5 max-h-64 overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-purple-100">
                       {JSON.stringify(payloadPreview, null, 2)}
                     </pre>
                   )}
@@ -1027,72 +1219,79 @@ export function PreferencesView() {
             )}
           </div>
 
-          {/* Step Footer Navigation & Draft / Submit Actions */}
-          <div className="mt-8 flex flex-col justify-between gap-3 border-t border-purple-100 pt-5 sm:flex-row sm:items-center">
-            <div className="flex items-center gap-2.5">
+          {/* Step Footer Navigation & Draft / Submit Actions directly below fields */}
+          <div className="mt-5 flex flex-col justify-between gap-2.5 border-t border-purple-100 pt-4 sm:flex-row sm:items-center">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
               <button
                 type="button"
                 disabled={currentStep === 0}
-                onClick={() => setCurrentStep((s) => Math.max(0, s - 1))}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-purple-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-purple-50 disabled:cursor-not-allowed disabled:opacity-45"
+                onClick={() => goToStep(Math.max(0, currentStep - 1))}
+                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-purple-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-purple-50 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 <span>Previous</span>
               </button>
 
-              {currentStep < FORM_STEPS.length - 1 && (
+              {currentStep < FORM_STEPS.length - 1 ? (
                 <button
                   type="button"
                   onClick={() =>
-                    setCurrentStep((s) =>
-                      Math.min(FORM_STEPS.length - 1, s + 1)
-                    )
+                    goToStep(Math.min(FORM_STEPS.length - 1, currentStep + 1))
                   }
-                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-purple-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-purple-800"
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-purple-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-purple-800"
                 >
                   <span>
                     {currentStep === 5 ? "Review Summary" : "Next"}
                   </span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => goToStep(0)}
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-purple-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-purple-900 transition-colors hover:bg-purple-50"
+                >
+                  <span>Start Over</span>
+                </button>
               )}
             </div>
 
-            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <button
                 type="button"
-                onClick={handleSaveDraft}
-                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-purple-300 bg-purple-50 px-4 py-2 text-xs font-semibold text-purple-900 transition-colors hover:bg-purple-100"
+                disabled={isSaving}
+                onClick={() => void handleSaveDraft()}
+                className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg border border-purple-300 bg-purple-50 px-3.5 py-1.5 text-xs font-semibold text-purple-900 transition-colors hover:bg-purple-100 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
               >
                 <Save className="h-3.5 w-3.5 text-purple-700" />
-                <span>Save as Draft</span>
+                <span>{isSaving ? "Saving..." : "Save as Draft"}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={handleSubmitPreferences}
-                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-purple-700 to-purple-800 px-5 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:from-purple-800 hover:to-violet-900"
-              >
-                <Send className="h-3.5 w-3.5" />
-                <span>Submit Preferences</span>
-              </button>
+              {currentStep < FORM_STEPS.length - 1 ? (
+                <button
+                  type="button"
+                  onClick={() => goToStep(FORM_STEPS.length - 1)}
+                  className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg border border-purple-700 bg-white px-3.5 py-1.5 text-xs font-semibold text-purple-800 transition-colors hover:bg-purple-50 sm:w-auto"
+                >
+                  <ClipboardList className="h-3.5 w-3.5" />
+                  <span>Review Before Submit</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => void handleSubmitPreferences()}
+                  className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-purple-700 to-purple-800 px-4 py-1.5 text-xs font-semibold text-white shadow-xs transition-all hover:from-purple-800 hover:to-violet-900 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>
+                    {isSaving ? "Submitting..." : "Submit Preferences"}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </section>
-
-        {/* Bottom Data Architecture Note */}
-        <div className="flex items-start gap-2.5 rounded-2xl border border-purple-200/75 bg-white p-4 text-xs text-slate-600 shadow-xs">
-          <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-purple-700" />
-          <p>
-            <span className="font-semibold text-slate-900">
-              Data Separation Note:
-            </span>{" "}
-            Structured responses from Sections 1–4 are formatted for future ML
-            compatibility scoring, Section 5 handles hostel room allocation, and
-            Section 6 is reserved for human housing review. No live database
-            storage or ML inference runs in this preview.
-          </p>
-        </div>
       </div>
     </PortalShell>
   );
@@ -1110,30 +1309,30 @@ function SummaryCard({
   items: { label: string; value: string }[];
 }) {
   return (
-    <div className="rounded-2xl border border-purple-200/80 bg-[#faf8ff] p-4 sm:p-5">
+    <div className="rounded-xl border border-purple-200/80 bg-[#faf8ff] p-3.5">
       <div className="flex items-center justify-between gap-2">
         <div>
-          <span className="text-[11px] font-bold uppercase tracking-wider text-purple-700">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-purple-700">
             {badge}
           </span>
-          <h3 className="font-display text-sm font-bold text-slate-950">
+          <h3 className="font-display text-xs font-bold text-slate-950">
             {title}
           </h3>
         </div>
         <button
           type="button"
           onClick={onEdit}
-          className="rounded-lg border border-purple-200 bg-white px-2.5 py-1 text-xs font-semibold text-purple-800 hover:bg-purple-50"
+          className="rounded-lg border border-purple-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-purple-800 hover:bg-purple-50"
         >
           Edit
         </button>
       </div>
 
-      <dl className="mt-3.5 space-y-2 text-xs">
+      <dl className="mt-2.5 space-y-1.5 text-xs">
         {items.map((item) => (
           <div
             key={item.label}
-            className="flex flex-col justify-between gap-1 rounded-xl border border-purple-100 bg-white px-3 py-2 sm:flex-row sm:items-center"
+            className="flex flex-col justify-between gap-0.5 rounded-lg border border-purple-100 bg-white px-2.5 py-1.5 sm:flex-row sm:items-center"
           >
             <dt className="font-medium text-slate-500">{item.label}</dt>
             <dd className="font-semibold text-slate-900 sm:text-right">
